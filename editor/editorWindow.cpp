@@ -187,7 +187,7 @@ EditorWindow::EditorWindow(newui::Frame& frame, EditorModel& model) : frame_(fra
     assetTree_->setName("assetList");
     assetTree_->setBounds(newui::Rect(0, 0, assetHost->bounds().width(), assetHost->bounds().height()));
     assetTree_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-    assetTree_->setModel(std::make_unique<newui::StringTreeModel>());
+    assetTree_->setModel(new newui::StringTreeModel());
     assetTree_->onSelectionChanged.add(std::function<newui::SyncReturn(newui::TreeView&)>([this](newui::TreeView&) {
         if (!updatingUi_) updateAssetDetails();
         return newui::SyncReturn::Handled;
@@ -250,9 +250,9 @@ EditorWindow::EditorWindow(newui::Frame& frame, EditorModel& model) : frame_(fra
 
     {
         auto& maps = view<newui::DropDownList>("mapSelect");
-        auto items = std::make_unique<newui::StringListModel>();
+        auto* items = new newui::StringListModel();
         for (size_t i = 0; i < ViewportController::colorMapCount; ++i) items->addItem(ViewportController::colorMapName(static_cast<ViewportController::ColorMap>(i)));
-        maps.setModel(std::move(items));
+        maps.setModel(items);
         maps.setSelectedIndex(static_cast<size_t>(viewport_->colorMap()));
         maps.onSelectionChanged.add(std::function<newui::SyncReturn(newui::DropDownList&)>([this](newui::DropDownList& d) {
             if (!updatingUi_ && d.selectedIndex()) {
@@ -351,14 +351,14 @@ EditorWindow::EditorWindow(newui::Frame& frame, EditorModel& model) : frame_(fra
     view<newui::Toggle>("fusionToggle").setChecked(model_.rootNetwork().fusionEnabled());
 
     newui::DropDownList& threads = view<newui::DropDownList>("threadsSelect");
-    auto threadItems = std::make_unique<newui::StringListModel>();
+    auto* threadItems = new newui::StringListModel();
     const std::vector<size_t> threadCounts = {1, 2, 4, 8};
     std::optional<size_t> currentThreads;
     for (size_t i = 0; i < threadCounts.size(); ++i) {
         threadItems->addItem(std::to_string(threadCounts[i]));
         if (threadCounts[i] == model_.rootNetwork().threadCount()) currentThreads = i;
     }
-    threads.setModel(std::move(threadItems));
+    threads.setModel(threadItems);
     threads.setSelectedIndex(currentThreads);
     threads.onSelectionChanged.add(std::function<newui::SyncReturn(newui::DropDownList&)>([this, threadCounts](newui::DropDownList& d) {
         if (d.selectedIndex() && *d.selectedIndex() < threadCounts.size()) model_.rootNetwork().setThreadCount(threadCounts[*d.selectedIndex()]);
@@ -366,14 +366,14 @@ EditorWindow::EditorWindow(newui::Frame& frame, EditorModel& model) : frame_(fra
     }));
 
     newui::DropDownList& isa = view<newui::DropDownList>("isaSelect");
-    auto isaItems = std::make_unique<newui::StringListModel>();
+    auto* isaItems = new newui::StringListModel();
     const std::vector<Isa> isas = model_.network().compiler().supportedIsas();
     std::optional<size_t> currentIsa;
     for (size_t i = 0; i < isas.size(); ++i) {
         isaItems->addItem(isaName(isas[i]));
         if (isas[i] == model_.network().compiler().isa()) currentIsa = i;
     }
-    isa.setModel(std::move(isaItems));
+    isa.setModel(isaItems);
     isa.setSelectedIndex(currentIsa);
     isa.onSelectionChanged.add(std::function<newui::SyncReturn(newui::DropDownList&)>([this, isas](newui::DropDownList& d) {
         if (d.selectedIndex() && *d.selectedIndex() < isas.size()) model_.network().compiler().setIsa(isas[*d.selectedIndex()]);
@@ -575,9 +575,9 @@ void EditorWindow::refreshAttributes() {
     const size_t index = chosen ? *chosen + 1 : 0;
     if (labels != attributeLabels_) {
         attributeLabels_ = labels;
-        auto items = std::make_unique<newui::StringListModel>();
+        auto* items = new newui::StringListModel();
         for (const std::string& l : labels) items->addItem(l);
-        select->setModel(std::move(items));
+        select->setModel(items);
     }
     if (select->selectedIndex() != std::optional<size_t>(index)) select->setSelectedIndex(index);
     for (auto [name, value] : {std::pair{"rangeMin", viewport_->manualLow()}, std::pair{"rangeMax", viewport_->manualHigh()}}) {
@@ -606,13 +606,13 @@ void EditorWindow::refreshAssets() {
     if (names != assetNames_) {
         const std::string keep = selectedAsset();
         assetNames_ = names;
-        auto items = std::make_unique<newui::StringTreeModel>();
+        auto* items = new newui::StringTreeModel();
         std::optional<size_t> index;
         for (size_t i = 0; i < names.size(); ++i) {
             items->addItem(names[i]);
             if (names[i] == keep) index = i;
         }
-        assetTree_->setModel(std::move(items));
+        assetTree_->setModel(items);
         if (!index && !names.empty()) index = 0;
         assetTree_->setSelectedPath(index ? std::optional<std::vector<size_t>>(std::vector<size_t>{*index}) : std::nullopt);
     }
