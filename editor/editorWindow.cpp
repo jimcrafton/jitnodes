@@ -678,20 +678,21 @@ void EditorWindow::toggleViewportMaximized() {
 }
 
 void EditorWindow::showViewportMenu() {
-    newui::MenuItem menu;
+    newui::MenuItem* menu = frame_.createOwned<newui::MenuItem>();
     bool exportChosen = false, saveChosen = false;
-    menu.addChild(std::make_unique<newui::MenuItem>("Export..."))->onClick.add([&exportChosen](newui::MenuItem&) {
+    menu->addChild(new newui::MenuItem("Export..."))->onClick.add([&exportChosen](newui::MenuItem&) {
         exportChosen = true;
         return newui::SyncReturn::Handled;
     });
-    menu.addChild(std::make_unique<newui::MenuItem>("Save geometry..."))->onClick.add([&saveChosen](newui::MenuItem&) {
+    menu->addChild(new newui::MenuItem("Save geometry..."))->onClick.add([&saveChosen](newui::MenuItem&) {
         saveChosen = true;
         return newui::SyncReturn::Handled;
     });
     POINT at{};
     ::GetCursorPos(&at);
     newui::ContextMenu popup;
-    popup.show(frame_.frameHandle(), menu, at.x, at.y);
+    popup.show(frame_.frameHandle(), *menu, at.x, at.y);
+    menu->free();
     if (exportChosen) guarded([this] { doExportImage(); });
     if (saveChosen) guarded([this] { doSaveGeometry(); });
 }
