@@ -10302,6 +10302,61 @@ TEST(imageOutRefusesAnEmptyPathABadFormatAndNothingWiredIn) {
     CHECK(refused);
 }
 
+TEST(imageOutRenderRangeWritesEveryStepAndPutsTheTimeBack) {
+    const std::string base = imageOutTestPath("range", "");
+    ImageOutRig rig(base + "$F4.exr");
+    rig.net.node(rig.out).setFloat("start", 2.0f);
+    rig.net.node(rig.out).setFloat("end", 6.0f);
+    rig.net.node(rig.out).setFloat("step", 2.0f);
+    rig.net.setTime(10.0 / rig.net.fps());
+    std::vector<int> seen;
+    const std::vector<std::string> written = rig.node().renderRange(rig.net, [&seen](int done, int total) {
+        seen.push_back(done * 10 + total);
+        return true;
+    });
+    CHECK(written.size() == 3);
+    CHECK(written.front() == base + "0002.exr" && written.back() == base + "0006.exr");
+    CHECK((seen == std::vector<int>{3, 13, 23, 33}));
+    CHECK_NEAR(rig.net.time(), 10.0 / rig.net.fps());
+    for (const std::string& path : written) {
+        CHECK(std::filesystem::exists(path));
+        CHECK(!std::filesystem::exists(path + ".part"));
+        CHECK(ExrImage::read(path).width == 20);
+        std::filesystem::remove(path);
+    }
+}
+
+TEST(imageOutRenderRangeStopsWhenAskedAndRefusesABadRange) {
+    const std::string base = imageOutTestPath("rangeStop", "");
+    ImageOutRig rig(base + "$F4.png");
+    rig.net.node(rig.out).setFloat("start", 0.0f);
+    rig.net.node(rig.out).setFloat("end", 9.0f);
+    const std::vector<std::string> written = rig.node().renderRange(rig.net, [](int done, int) { return done < 2; });
+    CHECK(written.size() == 2);
+    CHECK(!std::filesystem::exists(base + "0002.png"));
+    for (const std::string& path : written) {
+        std::filesystem::remove(path);
+    }
+
+    rig.net.node(rig.out).setFloat("step", 0.0f);
+    bool refused = false;
+    try {
+        rig.node().renderRange(rig.net);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+    rig.net.node(rig.out).setFloat("step", 1.0f);
+    rig.net.node(rig.out).setFloat("end", -1.0f);
+    refused = false;
+    try {
+        rig.node().frames();
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).

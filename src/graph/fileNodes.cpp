@@ -235,6 +235,9 @@ ImageOutNode::ImageOutNode() : ValueNode("imageOut", 1) {
     declareFloat("half", 0.0f);
     declareFloat("compress", 1.0f);
     declareFloat("alpha", 1.0f);
+    declareFloat("start", 0.0f);
+    declareFloat("end", 48.0f);
+    declareFloat("step", 1.0f);
 }
 
 Value ImageOutNode::cookValue(CookContext&, const std::vector<Value>& inputs) {
@@ -288,28 +291,92 @@ std::future<std::string> ImageOutNode::render(Network& network) {
     });
 }
 
+std::vector<long long> ImageOutNode::frames() const {
+    const long long start = std::llround(getFloat("start"));
+    const long long end = std::llround(getFloat("end"));
+    const long long step = std::llround(getFloat("step"));
+    if (step < 1) {
+        throw std::runtime_error(name() + ": step must be 1 or more");
+    }
+    if (end < start) {
+        throw std::runtime_error(name() + ": end is before start");
+    }
+    std::vector<long long> out;
+    for (long long frame = start; frame <= end; frame += step) {
+        out.push_back(frame);
+    }
+    return out;
+}
+
+std::vector<std::string> ImageOutNode::renderRange(Network& network, const RangeProgress& progress) {
+    const NodeId source = network.inputOf(id(), 0);
+    if (source == invalidNodeId) {
+        throw std::runtime_error(name() + ": no image is connected");
+    }
+    const std::vector<long long> list = frames();
+    settings(network.time(), &network);
+    const double before = network.time();
+    std::vector<std::string> written;
+    try {
+        const int total = static_cast<int>(list.size());
+        for (int done = 0; done < total; ++done) {
+            if (progress && !progress(done, total)) {
+                break;
+            }
+            network.setTime(static_cast<double>(list[static_cast<size_t>(done)]) / network.fps());
+            const Settings s = settings(network.time(), &network);
+            const ImageHandle image = network.cookImage(source);
+            if (!image) {
+                throw std::runtime_error(name() + ": nothing was rendered");
+            }
+            write(*image, s);
+            written.push_back(s.path);
+        }
+        if (progress && static_cast<int>(written.size()) == total) {
+            progress(total, total);
+        }
+    } catch (...) {
+        network.setTime(before);
+        throw;
+    }
+    network.setTime(before);
+    return written;
+}
+
 void ImageOutNode::write(const RenderResult& image, const Settings& settings) {
-    const std::filesystem::path folder = std::filesystem::path(settings.path).parent_path();
+    const std::filesystem::path target = std::filesystem::u8path(settings.path);
+    const std::filesystem::path folder = target.parent_path();
+    std::error_code ignored;
     if (!folder.empty()) {
-        std::error_code ignored;
         std::filesystem::create_directories(folder, ignored);
     }
-    if (settings.exr) {
-        FloatImage pixels;
-        if (!image.readFloatPixels(pixels)) {
-            throw std::runtime_error("the image cannot be read");
+    // Next to the target, so the rename stays on one volume and replaces an older file in one step.
+    const std::string partial = settings.path + ".part";
+    try {
+        if (settings.exr) {
+            FloatImage pixels;
+            if (!image.readFloatPixels(pixels)) {
+                throw std::runtime_error("the image cannot be read");
+            }
+            if (settings.linear) {
+                pixels = pixels.asLinear();
+            }
+            ExrImage::fromFloatImage(pixels, settings.half).write(partial, settings.compress);
+        } else {
+            Image pixels;
+            if (!image.readPixels(pixels)) {
+                throw std::runtime_error("the image cannot be read");
+            }
+            writePng(partial, pixels, settings.alpha);
         }
-        if (settings.linear) {
-            pixels = pixels.asLinear();
-        }
-        ExrImage::fromFloatImage(pixels, settings.half).write(settings.path, settings.compress);
-        return;
+        std::filesystem::rename(std::filesystem::u8path(partial), target);
+    } catch (const std::filesystem::filesystem_error& problem) {
+        std::filesystem::remove(std::filesystem::u8path(partial), ignored);
+        throw std::runtime_error(settings.path + ": " + problem.code().message());
+    } catch (...) {
+        std::filesystem::remove(std::filesystem::u8path(partial), ignored);
+        throw;
     }
-    Image pixels;
-    if (!image.readPixels(pixels)) {
-        throw std::runtime_error("the image cannot be read");
-    }
-    writePng(settings.path, pixels, settings.alpha);
 }
 
 void registerFileNodes() {
