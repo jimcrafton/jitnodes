@@ -10,12 +10,13 @@ const char* interpName(KeyInterp interp) {
         case KeyInterp::constant: return "constant";
         case KeyInterp::linear: return "linear";
         case KeyInterp::smooth: return "smooth";
+        case KeyInterp::bezier: return "bezier";
     }
     return "linear";
 }
 
 bool parseInterp(const std::string& name, KeyInterp& out) {
-    for (KeyInterp k : {KeyInterp::constant, KeyInterp::linear, KeyInterp::smooth}) {
+    for (KeyInterp k : {KeyInterp::constant, KeyInterp::linear, KeyInterp::smooth, KeyInterp::bezier}) {
         if (name == interpName(k)) {
             out = k;
             return true;
@@ -49,7 +50,11 @@ std::string KeyframeEditor::setValue(size_t index, float value) {
 
 std::string KeyframeEditor::setInterp(size_t index, KeyInterp interp) {
     if (index >= keys_.size()) return "no such key";
-    keys_[index].interp = interp;
+    if (interp == KeyInterp::bezier) {
+        makeBezier(keys_, index);   // keeps the segment's shape
+    } else {
+        keys_[index].interp = interp;
+    }
     return {};
 }
 

@@ -218,7 +218,9 @@ void KeyframeDialog::addRow(size_t index) {
     r.value = make<newui::TextField>(*row, 96, 24);
     r.interp = make<newui::DropDownList>(*row, 120, 24);
     auto* items = new newui::StringListModel();
-    for (KeyInterp k : {KeyInterp::constant, KeyInterp::linear, KeyInterp::smooth}) items->addItem(interpName(k));
+    for (KeyInterp k : {KeyInterp::constant, KeyInterp::linear, KeyInterp::smooth, KeyInterp::bezier}) {
+        items->addItem(interpName(k));
+    }
     r.interp->setModel(items);
     r.interp->setSelectedIndex(static_cast<size_t>(key.interp));
     auto* remove = make<newui::Button>(*row, 30, 24);

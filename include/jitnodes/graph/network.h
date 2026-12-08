@@ -355,6 +355,10 @@ public:
 
     // Value of a float parameter at the current time (evaluates expressions and keyframes).
     float paramValue(NodeId id, const std::string& name);
+    // The same at time t (seconds), for drawing a parameter over time: the current time stays, nothing is marked dirty, and the
+    // parameters it reached are resolved at the current time again before it returns. A `parent.` reference reads the parent network at
+    // the parent's own time.
+    float paramValueAt(NodeId id, const std::string& name, double t);
     bool dependsOnTime(NodeId id) const;
 
 private:

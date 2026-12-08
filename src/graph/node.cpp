@@ -583,7 +583,9 @@ bool Node::hasSameStateAs(const Node& other) const {
         for (size_t i = 0; i < x.keys().size(); ++i) {
             const Keyframe& k = x.keys()[i];
             const Keyframe& l = y.keys()[i];
-            if (k.time != l.time || !FieldTransfer::sameNumber(k.value, l.value) || k.interp != l.interp) {
+            if (k.time != l.time || !FieldTransfer::sameNumber(k.value, l.value) || k.interp != l.interp || k.tangent != l.tangent ||
+                !FieldTransfer::sameNumber(k.inSlope, l.inSlope) || !FieldTransfer::sameNumber(k.outSlope, l.outSlope) ||
+                !FieldTransfer::sameNumber(k.inInfluence, l.inInfluence) || !FieldTransfer::sameNumber(k.outInfluence, l.outInfluence)) {
                 return false;
             }
         }

@@ -573,6 +573,21 @@ float Network::paramValue(NodeId id, const std::string& name) {
     return p.resolved;
 }
 
+float Network::paramValueAt(NodeId id, const std::string& name, double t) {
+    const double now = time_;
+    time_ = t;
+    float value = 0.0f;
+    try {
+        value = paramValue(id, name);
+    } catch (...) {
+        time_ = now;
+        throw;
+    }
+    time_ = now;
+    paramValue(id, name);
+    return value;
+}
+
 void Network::evaluateParams(Node& n) {
     for (const auto& entry : n.floats_)
         if (entry.second.animated()) paramValue(n.id_, entry.first);

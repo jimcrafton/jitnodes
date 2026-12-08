@@ -1283,6 +1283,12 @@ TEST(aNodeCloneHasTheSavedStateOfItsOriginalAndNothingElse) {
         changed->setKeyframes("sx", {{0.0, 1.0f, KeyInterp::linear}, {2.0, 4.0f, KeyInterp::linear}});
         CHECK(!changed->hasSameStateAs(original));
         changed = original.clone();
+        std::vector<Keyframe> handles = original.keyframes("sx");
+        handles[0].tangent = KeyTangent::free;
+        handles[0].outSlope = 2.5f;
+        changed->setKeyframes("sx", handles);
+        CHECK(!changed->hasSameStateAs(original));   // a handle alone is a change (an undo step records it)
+        changed = original.clone();
         changed->setExpression("rot", "line.length * 3");
         CHECK(!changed->hasSameStateAs(original));
         changed = original.clone();
@@ -1810,6 +1816,125 @@ TEST(keyframeInterpolationModes) {
     CHECK(evaluateKeyframes({}, 1.0) == 0.0f);
 }
 
+// The bezier through (0, a), (x1, y1), (x2, y2), (1, b) sampled finely and read at x = u, independently of the evaluator's root finding.
+static double referenceBezier(double u, double a, double x1, double y1, double x2, double y2, double b) {
+    double best = 0.0, bestDistance = 1e9;
+    for (int i = 0; i <= 200000; ++i) {
+        const double s = i / 200000.0, r = 1.0 - s;
+        const double x = 3.0 * r * r * s * x1 + 3.0 * r * s * s * x2 + s * s * s;
+        if (std::fabs(x - u) < bestDistance) {
+            bestDistance = std::fabs(x - u);
+            best = r * r * r * a + 3.0 * r * r * s * y1 + 3.0 * r * s * s * y2 + s * s * s * b;
+        }
+    }
+    return best;
+}
+
+TEST(bezierKeysMatchAReferenceCurve) {
+    Keyframe a{0.0, 0.0f, KeyInterp::bezier};
+    a.outSlope = 30.0f;
+    Keyframe b{1.0, 0.0f, KeyInterp::linear};
+    b.inSlope = -30.0f;
+    CHECK_NEAR(evaluateKeyframes({a, b}, 0.5), 7.5f);     // y = 30 s (1 - s) when the handles sit at the thirds
+    CHECK_NEAR(evaluateKeyframes({a, b}, 0.25), 5.625f);
+
+    Keyframe c{2.0, 1.0f, KeyInterp::bezier};
+    c.outSlope = 4.0f;
+    c.outInfluence = 0.8f;
+    Keyframe d{4.0, 9.0f, KeyInterp::bezier};
+    d.inSlope = -1.0f;
+    d.inInfluence = 0.1f;
+    for (double t : {2.0, 2.1, 2.5, 3.0, 3.3, 3.9, 4.0}) {
+        const double u = (t - 2.0) / 2.0;
+        const double expected = referenceBezier(u, 1.0, 0.8, 1.0 + 4.0 * 0.8 * 2.0, 0.9, 9.0 + 1.0 * 0.1 * 2.0, 9.0);
+        CHECK(std::fabs(evaluateKeyframes({c, d}, t) - expected) < 1e-3);
+    }
+}
+
+TEST(makingASegmentBezierKeepsItsShape) {
+    for (KeyInterp interp : {KeyInterp::linear, KeyInterp::smooth}) {
+        std::vector<Keyframe> keys = {{0.0, 2.0f, interp}, {3.0, 8.0f, KeyInterp::linear}, {5.0, -1.0f, KeyInterp::linear}};
+        const std::vector<Keyframe> before = keys;
+        makeBezier(keys, 0);
+        CHECK(keys[0].interp == KeyInterp::bezier && keys[1].interp == KeyInterp::linear);
+        for (double t = -1.0; t <= 6.0; t += 0.125) {
+            CHECK_NEAR(evaluateKeyframes(keys, t), evaluateKeyframes(before, t));
+        }
+    }
+    std::vector<Keyframe> step = {{0.0, 0.0f, KeyInterp::constant}, {1.0, 10.0f, KeyInterp::linear}};
+    makeBezier(step, 0);
+    CHECK_NEAR(evaluateKeyframes(step, 0.5), 5.0f);   // a step has no smooth equivalent: it becomes an ease in and out
+    std::vector<Keyframe> last = {{0.0, 0.0f, KeyInterp::linear}};
+    makeBezier(last, 0);
+    CHECK(last[0].interp == KeyInterp::bezier);
+}
+
+TEST(easingAKeyFlattensItsHandlesAndNeverOvershoots) {
+    std::vector<Keyframe> keys = {{0.0, 0.0f, KeyInterp::linear}, {1.0, 10.0f, KeyInterp::linear}, {2.0, 0.0f, KeyInterp::linear}};
+    easeKey(keys, 1, true, true, 0.75f);
+    CHECK(keys[0].interp == KeyInterp::bezier && keys[1].interp == KeyInterp::bezier);
+    CHECK(keys[1].inSlope == 0.0f && keys[1].outSlope == 0.0f && keys[1].inInfluence == 0.75f && keys[1].outInfluence == 0.75f);
+    CHECK(keys[0].outSlope == 10.0f && keys[2].inSlope == -10.0f);   // the far ends keep the linear segments' slopes
+    CHECK(std::fabs(evaluateKeyframes(keys, 0.99) - 10.0f) < 0.01f);   // flat into the key
+    for (double t = 0.0; t <= 2.0; t += 0.01) {
+        const float v = evaluateKeyframes(keys, t);
+        CHECK(v >= -1e-4f && v <= 10.0f + 1e-4f);
+    }
+    std::vector<Keyframe> only = {{0.0, 1.0f, KeyInterp::linear}, {1.0, 3.0f, KeyInterp::linear}};
+    easeKey(only, 1, false, true, 0.5f);   // nothing after the last key
+    CHECK(only[0].interp == KeyInterp::linear && only[1].interp == KeyInterp::linear);
+    easeKey(only, 0, false, true, 7.0f);
+    CHECK(only[0].outInfluence == 1.0f);
+}
+
+TEST(automaticTangentsFollowTheNeighboursWithoutOvershooting) {
+    std::vector<Keyframe> keys = {{0.0, 0.0f, KeyInterp::bezier}, {1.0, 1.0f, KeyInterp::bezier}, {2.0, 10.0f, KeyInterp::bezier},
+                                  {3.0, 4.0f, KeyInterp::bezier}};
+    for (Keyframe& k : keys) {
+        k.tangent = KeyTangent::automatic;
+    }
+    CHECK(keySlopes(keys, 0).outSlope == 0.0f && keySlopes(keys, 3).inSlope == 0.0f);   // the ends are flat
+    CHECK(keySlopes(keys, 2).inSlope == 0.0f);                                          // a peak is flat
+    CHECK_NEAR(keySlopes(keys, 1).outSlope, 3.0f);   // (10 - 0) / 2 = 5, held to three times the gentler side (1)
+    for (double t = 0.0; t <= 1.0; t += 0.01) {
+        const float v = evaluateKeyframes(keys, t);
+        CHECK(v >= -1e-4f && v <= 1.0f + 1e-4f);
+    }
+    for (double t = 2.0; t <= 3.0; t += 0.01) {
+        const float v = evaluateKeyframes(keys, t);
+        CHECK(v >= 4.0f - 1e-4f && v <= 10.0f + 1e-4f);
+    }
+    makeBezier(keys, 0);   // already bezier: nothing changes
+    CHECK(keys[1].tangent == KeyTangent::automatic);
+    easeKey(keys, 1, false, true, 0.5f);   // editing one handle fixes the key's slopes where they were
+    CHECK(keys[1].tangent == KeyTangent::free && keys[1].inSlope == 3.0f && keys[1].outSlope == 0.0f);
+}
+
+TEST(bezierKeysSurviveSaveAndLoadAndPlainKeysWriteNothingNew) {
+    Network net;
+    NodeId xf = net.addNode("transform");
+    net.node(xf).setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {2.0, 10.0f, KeyInterp::linear}});
+    const std::string plain = saveNetwork(net);
+    CHECK(plain.find("inSlope") == std::string::npos && plain.find("tangent") == std::string::npos);
+
+    std::vector<Keyframe> keys = {{0.0, 0.0f, KeyInterp::linear}, {2.0, 10.0f, KeyInterp::linear}, {3.0, 4.0f, KeyInterp::linear}};
+    easeKey(keys, 1, true, false, 0.7f);
+    keys[2].tangent = KeyTangent::automatic;
+    keys[0].outSlope = 1.25f;
+    net.node(xf).setKeyframes("tx", keys);
+    const std::string text = saveNetwork(net);
+    Network loaded;
+    loadNetwork(loaded, text);
+    const std::vector<Keyframe>& back = loaded.node(xf).keyframes("tx");
+    CHECK(back.size() == 3);
+    for (std::size_t i = 0; i < back.size(); ++i) {
+        CHECK(back[i].time == keys[i].time && back[i].value == keys[i].value && back[i].interp == keys[i].interp);
+        CHECK(back[i].tangent == keys[i].tangent && back[i].inSlope == keys[i].inSlope && back[i].outSlope == keys[i].outSlope);
+        CHECK(back[i].inInfluence == keys[i].inInfluence && back[i].outInfluence == keys[i].outInfluence);
+    }
+    CHECK(saveNetwork(loaded) == text);
+}
+
 TEST(scalarMathOpsMatchBetweenJitAndInterpreter) {
     expectJitMatchesInterpreter("x = floor(x * 0.7) + ceil(y * 0.3); w = floor(-x) - ceil(-y * 1.5);", {}, {});
     KernelSpec spec = parseWrangle("x = sin(x * 0.1) + cos(y) * exp(0.1 * x) + pow(abs(x) + 1, 0.5) + log(abs(x) + 1);", {});
@@ -1851,6 +1976,35 @@ TEST(expressionParametersFollowTime) {
     net.setTime(0.5);
     net.cook(xf);
     CHECK(net.node(xf).cookCount() == 3);
+}
+
+TEST(paramValueAtReadsAnotherTimeAndKeepsTheCurrentOne) {
+    Network net;
+    NodeId line = net.addNode("line");
+    NodeId xf = net.addNode("transform");
+    net.connect(line, xf);
+    net.node(xf).setKeyframes("ty", {{0.0, 0.0f, KeyInterp::linear}, {2.0, 10.0f, KeyInterp::linear}});
+    net.node(xf).setExpression("tx", "time * 2 + ty");
+    net.setTime(1.0);
+    net.cook(xf);
+    const int cooks = net.node(xf).cookCount();
+
+    CHECK_NEAR(net.paramValueAt(xf, "tx", 2.0), 14.0f);
+    CHECK_NEAR(net.paramValueAt(xf, "ty", 0.5), 2.5f);
+    CHECK(net.time() == 1.0);
+    CHECK_NEAR(net.node(xf).getFloat("tx"), 7.0f);   // resolved at the current time again
+    CHECK_NEAR(net.node(xf).getFloat("ty"), 5.0f);
+    net.cook(xf);
+    CHECK(net.node(xf).cookCount() == cooks);         // nothing was marked dirty
+
+    net.node(xf).setExpression("sx", "nosuchname + 1");
+    bool threw = false;
+    try {
+        net.paramValueAt(xf, "sx", 3.0);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw && net.time() == 1.0);
 }
 
 // setTime remembers which nodes can depend on time; every edit that changes that has to be seen by the next setTime.

@@ -20,6 +20,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <variant>
 
 #include "jitnodes/graph/subnet.h"
@@ -51,6 +52,7 @@ const char* interpName(KeyInterp i) {
         case KeyInterp::constant: return "constant";
         case KeyInterp::linear: return "linear";
         case KeyInterp::smooth: return "smooth";
+        case KeyInterp::bezier: return "bezier";
     }
     return "linear";
 }
@@ -59,7 +61,18 @@ KeyInterp parseInterp(const std::string& s) {
     if (s == "constant") return KeyInterp::constant;
     if (s == "linear") return KeyInterp::linear;
     if (s == "smooth") return KeyInterp::smooth;
+    if (s == "bezier") return KeyInterp::bezier;
     fail("unknown keyframe interpolation '" + s + "'");
+}
+
+KeyTangent parseTangent(const std::string& s) {
+    if (s == "free") {
+        return KeyTangent::free;
+    }
+    if (s == "auto") {
+        return KeyTangent::automatic;
+    }
+    fail("unknown keyframe tangent '" + s + "'");
 }
 
 std::string dump(const json5::document& doc, bool compact = false) {
@@ -301,6 +314,23 @@ void writeStandardBody(json5::builder& b, const Node& n) {
                 b["time"] = json5::value(k.time);
                 b["value"] = floatValue(k.value);
                 b["interp"] = b.new_string(interpName(k.interp));
+                // Only what differs from a new key, so files without bezier keys stay as they were.
+                const Keyframe plain;
+                if (k.tangent == KeyTangent::automatic) {
+                    b["tangent"] = b.new_string("auto");
+                }
+                if (k.inSlope != plain.inSlope) {
+                    b["inSlope"] = floatValue(k.inSlope);
+                }
+                if (k.inInfluence != plain.inInfluence) {
+                    b["inInfluence"] = floatValue(k.inInfluence);
+                }
+                if (k.outSlope != plain.outSlope) {
+                    b["outSlope"] = floatValue(k.outSlope);
+                }
+                if (k.outInfluence != plain.outInfluence) {
+                    b["outInfluence"] = floatValue(k.outInfluence);
+                }
                 b += b.pop();
             }
             b[name] = b.pop();
@@ -535,6 +565,16 @@ void readStandardBody(Node& n, const json5::value& nv, bool declareSpare) {
                 k.value = static_cast<float>(requireNumberMember(kv, "value", "keyframe value"));
                 json5::value interp;
                 if (member(kv, "interp", interp)) k.interp = parseInterp(requireString(interp, "keyframe interp"));
+                json5::value field;
+                if (member(kv, "tangent", field)) {
+                    k.tangent = parseTangent(requireString(field, "keyframe tangent"));
+                }
+                for (auto [name, target] : {std::pair<const char*, float*>{"inSlope", &k.inSlope}, {"inInfluence", &k.inInfluence},
+                                            {"outSlope", &k.outSlope}, {"outInfluence", &k.outInfluence}}) {
+                    if (member(kv, name, field)) {
+                        *target = static_cast<float>(requireNumber(field, std::string("keyframe ") + name));
+                    }
+                }
                 keys.push_back(k);
             }
             n.setKeyframes(key, std::move(keys));

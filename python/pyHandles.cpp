@@ -506,7 +506,7 @@ void registerModule(py::module_& module) {
     }
 
     // Values that own what they hold are safe to hand out as they are.
-    for (const char* name : {"Geometry", "Keyframe", "AttribClass", "AttribType", "PrimKind", "KeyInterp"}) {
+    for (const char* name : {"Geometry", "Keyframe", "KeySlopes", "AttribClass", "AttribType", "PrimKind", "KeyInterp", "KeyTangent"}) {
         module.attr(name) = core.attr(name);
     }
 

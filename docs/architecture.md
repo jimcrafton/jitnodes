@@ -134,8 +134,13 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
   curve. `getFloat` returns the value resolved at the latest evaluation. Expressions reuse the wrangle language and IR,
   evaluated by the scalar interpreter with the symbols `time` (seconds), `frame` (`time * fps`), `pi`, the node's own
   parameter names, `nodeName.param` for another node and `parent.param` inside a subnet. Keyframes support constant,
-  linear and smoothstep segments (the mode belongs to the segment that starts at the key) and hold the first/last value
-  outside their range. Expressions and keyframes are the way to animate; the language is described in
+  linear, smoothstep and bezier segments (the mode belongs to the segment that starts at the key) and hold the first/last value
+  outside their range. A bezier segment from a to b follows a's out handle and b's in handle: a slope (value per second) and an
+  influence (how far the handle reaches, 0..1 of the segment), so retiming keys keeps the curve a function of time; a key's
+  tangent is `free` (stored slopes) or `automatic` (slopes from its neighbours, flat at peaks and ends, clamped so the curve
+  does not overshoot). `makeBezier` turns a segment bezier keeping its shape and `easeKey` flattens a key's handles
+  (`graph/animation.h`). The handle fields are saved only when they differ from a new key's, so files without bezier keys
+  are unchanged. Expressions and keyframes are the way to animate; the language is described in
   [wrangle.md](wrangle.md#parameter-expressions).
 - *String parameters* hold text (`code`, `class`, `type`, `group`, ...). They are not animatable.
 - *Spare parameters* are float parameters added at run time (promoted subnet parameters). They behave like declared

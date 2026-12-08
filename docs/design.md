@@ -559,8 +559,12 @@ member of a fused chain), so nodes and `pointKernel()` simply call `getFloat`.
   `time` (seconds), `frame` (`time * fps`, default 24), `pi`, and `nodeName.param` for another node's parameter.
   Functions include min/max/abs/sqrt/clamp/lerp plus `sin cos exp log floor ceil pow`.
 - `sin/cos/exp/log/pow/floor/ceil` are JIT-compiled on every instruction set (see "Platform support").
-- Keyframes (`Keyframe{time, value, interp}`) support constant, linear and smoothstep segments; values hold outside
-  the keyed range. The interpolation mode belongs to the segment starting at that key.
+- Keyframes (`Keyframe{time, value, interp, tangent, inSlope, inInfluence, outSlope, outInfluence}`) support constant,
+  linear, smoothstep and bezier segments; values hold outside the keyed range. The interpolation mode belongs to the
+  segment starting at that key; a bezier segment uses the start key's out handle and the end key's in handle (slope in
+  value per second, influence 0..1 of the segment; with both influences in 0..1 the curve's time never runs backwards,
+  so evaluation solves it with bracketed Newton steps). `KeyTangent::automatic` works slopes out from the neighbours
+  (Fritsch-Carlson limited, no overshoot). See `graph/animation.h` for `keySlopes`, `makeBezier` and `easeKey`.
 - Dependencies: `Network::markDirty` follows input wires and expression references (`nodeName.param`), so editing a
   referenced parameter recooks the referencing node. `Network::setTime` only invalidates nodes whose parameters
   depend on time (keyframes, `time`/`frame`, or references to such parameters, transitively); everything else keeps

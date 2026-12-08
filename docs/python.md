@@ -290,8 +290,12 @@ Asset definitions, the asset library and the rules for asset scripts (the C++ si
 * Example: `examples/python/nightSky.py <folder with the module> [out.png]` builds a 38-node night sky (field stars, Milky Way, a spiral galaxy,
   the Big Dipper driven by a table, a shooting star, a crescent moon) and renders it to `nightSky.png` (about 0.3 s). It is explained, with
   the exact command to run it and the image, in [pythonExample.md](pythonExample.md).
-* `Keyframe()` has `time`, `value`, `interp`; `node.set_keyframes("count", [k1, k2])` animates a parameter.
-* Enums: `AttribClass`, `AttribType`, `PrimKind`, `KeyInterp` (for example `KeyInterp.smooth`).
+* `Keyframe()` has `time`, `value`, `interp` and the bezier handle fields `tangent`, `in_slope`, `in_influence`, `out_slope`,
+  `out_influence` (slopes in value per second);
+  `node.set_keyframes("count", [k1, k2])` animates a parameter. `KeySlopes` holds a key's effective in / out slopes. The
+  helpers `keySlopes`, `makeBezier` and `easeKey` are free functions and are not bound (scriptgen binds members of marked
+  classes only); applications expose them their own way (curvy: `doc.ease_keys`, `doc.key_handles`).
+* Enums: `AttribClass`, `AttribType`, `PrimKind`, `KeyInterp` (for example `KeyInterp.smooth`, `KeyInterp.bezier`), `KeyTangent`.
 
 ### The `python` node and `MutableGeometry`
 
