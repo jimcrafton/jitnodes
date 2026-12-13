@@ -50,6 +50,9 @@ public:
         for (const char* length : {"radius", "cx", "cy"}) {
             tagParam(length, "quantity:length");
         }
+        tagParam("radius", "scrub:R");          // an editor's hold-key scrub (curvy's scrubtags.h)
+        tagParam("radius", "scrubRange:0.5,");
+        tagParam("radius", "scrubRate:0.5");
     }
 
     GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>&) override {
