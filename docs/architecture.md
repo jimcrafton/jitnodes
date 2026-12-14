@@ -146,6 +146,17 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
 - *Spare parameters* are float parameters added at run time (promoted subnet parameters). They behave like declared
   ones and are saved with the node.
 
+A node type may also keep **state of its own**, outside its parameters: it overrides `save` / `load` and writes the state
+as `NodeWriter` fields (`number`, `text`, `geometry`), which a file keeps in the node's `extra` object and which snapshots,
+copy and paste and `clone` carry like the rest of the body. `savedStateChanged()` tells snapshots the state changed;
+`cookedStateChanged()` also dirties the cook.
+
+The `transform` node keeps one: its **offset** (`Node::transformOffset`, `setTransformOffset`), a `Matrix2D` applied
+after its values, so what it does to a point is `offset x values` (`core/matrix2d.h`: `transformValuesMatrix` builds the
+values' matrix, `decomposeTransform` finds the values of a matrix for a given pivot). The offset is never keyed, has no
+expression and is kept at float precision; it is saved as `offsetA` ... `offsetF` only when it is not the identity, so a
+file without it reads as the identity. An editor uses it to zero the values a person sees while the result stays put.
+
 ## Executing a graph (cooking)
 
 ![The cook pipeline](img/cook-pipeline.svg)

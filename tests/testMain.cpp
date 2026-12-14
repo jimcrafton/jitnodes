@@ -1400,6 +1400,77 @@ TEST(transformRotatesSkewsAndKeepsItsPivotFixed) {
     CHECK_NEAR(geo->y()[1], 0.0f);
 }
 
+TEST(transformOffsetIsAppliedAfterTheValuesAndKeptEverywhere) {
+    Network net;
+    const NodeId line = net.addNode("line");
+    const NodeId xf = net.addNode("transform", "mover");
+    net.node(line).setFloat("count", 2.0f);
+    net.node(line).setFloat("length", 2.0f);        // points (0,0) and (2,0)
+    net.connect(line, xf);
+    CHECK(net.node(xf).hasTransformOffset() && net.node(xf).transformOffset() == Matrix2D());
+    CHECK(!net.node(line).hasTransformOffset());
+    bool threw = false;
+    try {
+        net.node(line).setTransformOffset(Matrix2D::translation(1.0, 0.0));
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    net.node(xf).setFloat("tx", 1.0f);
+    net.cook(xf);
+    net.node(xf).setTransformOffset(Matrix2D::rotation(3.14159265358979323846 / 2.0).then(Matrix2D::translation(0.0, 10.0)));
+    auto geo = net.cook(xf);                        // (0,0) -> (1,0) by the values -> (0,1) turned -> (0,11) moved
+    CHECK_NEAR(geo->x()[0], 0.0f);
+    CHECK_NEAR(geo->y()[0], 11.0f);
+    CHECK_NEAR(geo->x()[1], 0.0f);
+    CHECK_NEAR(geo->y()[1], 13.0f);
+
+    const Matrix2D offset = net.node(xf).transformOffset();
+    Network loaded;
+    loadNetwork(loaded, saveNetwork(net));
+    CHECK(loaded.node(loaded.findNode("mover")).transformOffset() == offset);
+
+    const std::vector<NodeId> pasted = pasteNodes(net, clipsFromText(clipsToText({copyNode(net, xf)})));
+    CHECK(pasted.size() == 1 && net.node(pasted[0]).transformOffset() == offset);
+
+    GraphSnapshot before = snapshotNetwork(net);
+    net.node(xf).setTransformOffset(Matrix2D());
+    GraphSnapshot after = snapshotNetwork(net, &before);
+    restoreSnapshot(net, before, &after);
+    CHECK(net.node(xf).transformOffset() == offset);
+    geo = net.cook(xf);
+    CHECK_NEAR(geo->y()[0], 11.0f);
+
+    Network plain;
+    const NodeId bare = plain.addNode("transform", "bare");
+    CHECK(saveNetwork(plain).find("offsetA") == std::string::npos);
+    CHECK(plain.node(bare).hasSameStateAs(plain.node(bare)));
+}
+
+TEST(transformValuesDecomposeBackToThemselves) {
+    TransformValues v;
+    v.tx = 12.0;
+    v.ty = -4.0;
+    v.rot = 400.0;
+    v.sx = 1.5;
+    v.sy = -0.75;
+    v.skew = 20.0;
+    v.px = 3.0;
+    v.py = 5.0;
+    const Matrix2D m = transformValuesMatrix(v);
+    TransformValues back;
+    CHECK(decomposeTransform(m, v.px, v.py, 390.0, back));
+    CHECK(std::fabs(back.rot - 400.0) < 1e-9 && std::fabs(back.sx - 1.5) < 1e-9 && std::fabs(back.sy + 0.75) < 1e-9);
+    CHECK(std::fabs(back.skew - 20.0) < 1e-9 && std::fabs(back.tx - 12.0) < 1e-9 && std::fabs(back.ty + 4.0) < 1e-9);
+    TransformValues flipped;
+    CHECK(decomposeTransform(m, v.px, v.py, 220.0, flipped));   // the half turn with both scales negated is nearer
+    CHECK(std::fabs(flipped.rot - 220.0) < 1e-9 && std::fabs(flipped.sx + 1.5) < 1e-9 && std::fabs(flipped.sy - 0.75) < 1e-9);
+    const Matrix2D same = transformValuesMatrix(flipped);
+    CHECK(std::fabs(same.a - m.a) < 1e-9 && std::fabs(same.c - m.c) < 1e-9 && std::fabs(same.e - m.e) < 1e-9 && std::fabs(same.f - m.f) < 1e-9);
+    CHECK(!decomposeTransform(Matrix2D::scaling(0.0, 1.0), 0.0, 0.0, 0.0, back));
+}
+
 TEST(anEmptyMergeCooksToEmptyGeometry) {
     Network net;
     NodeId merge = net.addNode("merge");

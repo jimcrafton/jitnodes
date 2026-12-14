@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "jitnodes/audio/audioStep.h"
+#include "jitnodes/core/matrix2d.h"
 #include "jitnodes/geo/geometry.h"
 #include "jitnodes/graph/animation.h"
 #include "jitnodes/graph/ramp.h"
@@ -348,9 +349,20 @@ public:
     // @scriptable ignore=true
     virtual bool hasSameStateAs(const Node& other) const;
 
+    // A `transform` node's offset: a matrix applied after its own values, so what it does to a point is offset x values. It lets the values
+    // be zeroed while the result stays where it is. It is never keyed or driven by an expression; it is saved, undone and copied with the
+    // node, and a file without it reads as the identity. It is kept at float precision, as parameters are. Other node types have none:
+    // transformOffset is the identity, hasTransformOffset is
+    // false and setTransformOffset throws std::runtime_error.
+    virtual bool hasTransformOffset() const { return false; }
+    virtual Matrix2D transformOffset() const { return Matrix2D(); }
+    virtual void setTransformOffset(const Matrix2D& offset);
+
 protected:
     // For overrides of save and load: a change to the state they write, so a snapshot writes the node out again. It does not dirty the cook.
     void savedStateChanged() { touch(); }
+    // The same for a change to that state which also changes what the node cooks: it is marked dirty, as a parameter change does.
+    void cookedStateChanged() { markChanged(false); }
     void declareFloat(const std::string& name, float defaultValue);
     // Adds a tag to a declared float parameter (throws for an unknown one); a repeated tag is ignored.
     void tagParam(const std::string& name, const std::string& tag);

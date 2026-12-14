@@ -558,6 +558,10 @@ void Node::copyStateFrom(const Node& source) {
     markChanged(structural);
 }
 
+void Node::setTransformOffset(const Matrix2D&) {
+    throw std::runtime_error("node '" + name_ + "' (" + typeName_ + ") has no transform offset");
+}
+
 bool Node::hasSameStateAs(const Node& other) const {
     if (&other == this) {
         return true;

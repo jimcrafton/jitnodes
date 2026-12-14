@@ -89,25 +89,64 @@ public:
         spec_ = parseWrangle("_nx = a * x + c * y + e; _ny = b * x + d * y + f; x = _nx; y = _ny;", {"a", "b", "c", "d", "e", "f"});
     }
 
-    // Degrees. The pivot stays where it is: p + t + R Sk S (v - p).
+    // Degrees. The pivot stays where it is: p + t + R Sk S (v - p), then the offset.
     bool pointKernel(PointKernel& out) override {
-        constexpr float degToRad = 3.14159265358979f / 180.0f;
-        const float sx = getFloat("sx"), sy = getFloat("sy");
-        const float px = getFloat("px"), py = getFloat("py");
-        const float r = getFloat("rot") * degToRad;
-        const float k = std::tan(getFloat("skew") * degToRad);
-        const float cs = std::cos(r), sn = std::sin(r);
-        const float a = cs * sx, b = sn * sx;
-        const float c = cs * k * sy - sn * sy, d = sn * k * sy + cs * sy;
-        const float e = px + getFloat("tx") - a * px - c * py;
-        const float f = py + getFloat("ty") - b * px - d * py;
+        TransformValues v;
+        v.tx = getFloat("tx");
+        v.ty = getFloat("ty");
+        v.rot = getFloat("rot");
+        v.sx = getFloat("sx");
+        v.sy = getFloat("sy");
+        v.skew = getFloat("skew");
+        v.px = getFloat("px");
+        v.py = getFloat("py");
+        const Matrix2D m = transformValuesMatrix(v).then(offset_);
         out.spec = spec_;
-        out.params = {a, b, c, d, e, f};
+        out.params = {float(m.a), float(m.b), float(m.c), float(m.d), float(m.e), float(m.f)};
         return true;
+    }
+
+    bool hasTransformOffset() const override { return true; }
+    Matrix2D transformOffset() const override { return offset_; }
+    // Kept at float precision, as parameters are, so a file (9 digits) gives back exactly what was saved.
+    void setTransformOffset(const Matrix2D& offset) override {
+        const auto single = [](double value) { return double(float(value)); };
+        const Matrix2D kept{single(offset.a), single(offset.b), single(offset.c), single(offset.d), single(offset.e), single(offset.f)};
+        if (kept == offset_) {
+            return;
+        }
+        offset_ = kept;
+        cookedStateChanged();
+    }
+
+    void save(NodeWriter& out) const override {
+        Node::save(out);
+        if (offset_ == Matrix2D()) {
+            return;
+        }
+        out.number("offsetA", offset_.a);
+        out.number("offsetB", offset_.b);
+        out.number("offsetC", offset_.c);
+        out.number("offsetD", offset_.d);
+        out.number("offsetE", offset_.e);
+        out.number("offsetF", offset_.f);
+    }
+
+    void load(NodeReader& in) override {
+        Node::load(in);
+        Matrix2D offset;
+        in.number("offsetA", offset.a);
+        in.number("offsetB", offset.b);
+        in.number("offsetC", offset.c);
+        in.number("offsetD", offset.d);
+        in.number("offsetE", offset.e);
+        in.number("offsetF", offset.f);
+        setTransformOffset(offset);
     }
 
 private:
     KernelSpec spec_;
+    Matrix2D offset_;
 };
 
 class WrangleNode : public KernelNode {
