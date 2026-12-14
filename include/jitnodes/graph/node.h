@@ -180,6 +180,9 @@ public:
     const std::vector<Keyframe>& keyframes(const std::string& name) const;
     void clearAnimation(const std::string& name);
     bool isAnimated(const std::string& name) const;
+    // The names of the nodes this node's expressions read (`line1` for `line1.length`, `parent` for `parent.amount` or a ramp's
+    // parent reference): what must still be found by that name for them to work.
+    const std::set<std::string>& referencedNodes() const { return referencedNodes_; }
 
     void setString(const std::string& name, const std::string& value);
     const std::string& getString(const std::string& name) const;

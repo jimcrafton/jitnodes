@@ -1448,6 +1448,19 @@ TEST(transformOffsetIsAppliedAfterTheValuesAndKeptEverywhere) {
     CHECK(plain.node(bare).hasSameStateAs(plain.node(bare)));
 }
 
+TEST(referencedNodesNameWhatExpressionsRead) {
+    Network net;
+    const NodeId line = net.addNode("line", "line1");
+    const NodeId xf = net.addNode("transform", "mover");
+    CHECK(net.node(xf).referencedNodes().empty());
+    net.node(xf).setExpression("tx", "line1.length * 2 + parent.amount");
+    const std::set<std::string>& names = net.node(xf).referencedNodes();
+    CHECK(names.size() == 2 && names.count("line1") == 1 && names.count("parent") == 1);
+    net.node(xf).setExpression("tx", "");
+    CHECK(net.node(xf).referencedNodes().empty());
+    (void)line;
+}
+
 TEST(transformValuesDecomposeBackToThemselves) {
     TransformValues v;
     v.tx = 12.0;
