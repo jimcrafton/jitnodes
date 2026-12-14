@@ -2720,6 +2720,36 @@ TEST(pasteGivesTheCopiesFreshUids) {
     CHECK(copyInner.node(rig.xf).uid() != copy.uid());
 }
 
+TEST(pasteStampsANodesOwnShapeKeysWithItsNewUidAndLeavesOtherKeys) {
+    static const bool registered = (NodeRegistry::instance().registerType("testGeoParam", [] { return std::make_unique<GeoParamNode>(); }), true);
+    (void)registered;
+    Network net;
+    const NodeId sub = net.addNode("subnet");
+    Network& inner = subnetOf(net, sub).network();
+    const NodeId drawn = inner.addNode("testGeoParam");
+    const std::string own = inner.keyPrefix() + inner.node(drawn).uidText();
+    inner.node(drawn).setGeometryParam("curve", std::make_shared<Geometry>(keyedLines({own, own + "#p1", "someone/else", ""})));
+
+    const NodeId alone = pasteNodes(inner, {copyNode(inner, drawn)}).front();
+    const std::string aloneKey = inner.keyPrefix() + inner.node(alone).uidText();
+    CHECK(aloneKey != own);
+    CHECK((shapeKeysOf(*inner.node(alone).geometryParam("curve")) == std::vector<std::string>{aloneKey, aloneKey + "#p1", "someone/else", ""}));
+    CHECK((shapeKeysOf(*inner.node(drawn).geometryParam("curve")) == std::vector<std::string>{own, own + "#p1", "someone/else", ""}));
+
+    const NodeId subCopy = pasteNodes(net, {copyNode(net, sub)}).front();
+    Network& copyInner = subnetOf(net, subCopy).network();
+    NodeId inside = invalidNodeId;
+    for (NodeId id : copyInner.nodeIds()) {
+        if (copyInner.node(id).typeName() == "testGeoParam" && copyInner.node(id).name() == inner.node(drawn).name()) {
+            inside = id;
+        }
+    }
+    CHECK(inside != invalidNodeId);
+    const std::string insideKey = copyInner.keyPrefix() + copyInner.node(inside).uidText();
+    CHECK(insideKey.rfind(net.node(subCopy).uidText() + "/", 0) == 0);
+    CHECK(shapeKeysOf(*copyInner.node(inside).geometryParam("curve"))[0] == insideKey);
+}
+
 TEST(restoringASnapshotKeepsTheUidOfARemovedNode) {
     Network net;
     const NodeId a = net.addNode("circle");

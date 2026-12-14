@@ -1250,12 +1250,43 @@ std::vector<NodeClip> clipsFromText(const std::string& text) {
     return clips;
 }
 
-// A pasted node is a new node, so it and everything inside a pasted subnet takes a fresh uid instead of the copied one.
-static void renewUids(Node& n) {
+// Authored geometry may carry shape keys stamped with the node's own key (a drawn stroke). A key whose last uid is `oldUid` was the node's
+// own and is stamped again with its new key, keeping a "#local" part; any other key is left as it is.
+static void restampOwnShapeKeys(const Network& net, Node& n, const std::string& oldUid) {
+    for (const std::string& name : n.geometryNames()) {
+        const GeometryHandle& held = n.geometryParam(name);
+        if (!held || !held->hasShapeKeys()) {
+            continue;
+        }
+        std::shared_ptr<Geometry> restamped;
+        for (size_t prim = 0; prim < held->primitiveCount(); ++prim) {
+            const std::string& key = held->shapeKey(prim);
+            const size_t hash = std::min(key.find('#'), key.size());
+            const size_t slash = key.rfind('/', hash == 0 ? 0 : hash - 1);
+            const size_t start = slash == std::string::npos || slash >= hash ? 0 : slash + 1;
+            if (key.empty() || key.compare(start, hash - start, oldUid) != 0) {
+                continue;
+            }
+            if (!restamped) {
+                restamped = std::make_shared<Geometry>(*held);
+            }
+            restamped->setShapeKey(prim, net.keyPrefix() + n.uidText() + key.substr(hash));
+        }
+        if (restamped) {
+            n.setGeometryParam(name, restamped);
+        }
+    }
+}
+
+// A pasted node is a new node, so it and everything inside a pasted subnet takes a fresh uid instead of the copied one, and the shape keys
+// its authored geometry stamped with the old uid follow.
+static void renewUids(Network& net, Node& n) {
+    const std::string oldUid = n.uidText();
     n.setUid(0);
+    restampOwnShapeKeys(net, n, oldUid);
     Network* child = n.childNetwork();
     if (child == nullptr || n.isAssetInstance()) return;
-    for (NodeId id : child->nodeIds()) renewUids(child->node(id));
+    for (NodeId id : child->nodeIds()) renewUids(*child, child->node(id));
 }
 
 std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips) {
@@ -1270,7 +1301,7 @@ std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips)
             created.push_back(id);
             readNodeBody(net.node(id), doc, true);
             readNodeGraph(net.node(id), doc);
-            renewUids(net.node(id));
+            renewUids(net, net.node(id));
             indexOf[clips[i].name] = i;
             if (net.node(id).name() != clips[i].name) renames[clips[i].name] = net.node(id).name();
         }
