@@ -123,9 +123,10 @@ void Node::renameSpareFloat(const std::string& from, const std::string& to) {
     if (floats_.count(to) != 0) {
         throw std::runtime_error("parameter '" + to + "' already exists on '" + name_ + "'");
     }
-    auto entry = floats_.extract(from);
-    entry.key() = to;
-    floats_.insert(std::move(entry));
+    auto found = floats_.find(from);
+    FloatParam moved = std::move(found->second);
+    floats_.erase(from);
+    floats_.insert({to, std::move(moved)});
     spare_.erase(from);
     spare_.insert(to);
     rebuildReferences();

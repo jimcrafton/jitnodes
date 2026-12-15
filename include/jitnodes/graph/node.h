@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "jitnodes/audio/audioStep.h"
+#include "jitnodes/core/flatMap.h"
 #include "jitnodes/core/lazyContainer.h"
 #include "jitnodes/core/matrix2d.h"
 #include "jitnodes/geo/geometry.h"
@@ -460,7 +461,7 @@ private:
     std::string name_;
     int inputCount_ = 0;
     Network* network_ = nullptr;
-    std::map<std::string, FloatParam> floats_;
+    FlatMap<std::string, FloatParam> floats_;   // see FlatMap: a reference to one parameter lasts only until the next is added or removed
     LazyContainer<std::map<std::string, std::string>> strings_;
     LazyContainer<std::set<std::string>> rampParams_;
     LazyContainer<std::map<std::string, GeometryHandle>> geometries_;

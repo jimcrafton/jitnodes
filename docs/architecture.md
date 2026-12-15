@@ -372,8 +372,9 @@ A node's state in a snapshot is `Node::clone`, which keeps no child graph: a sub
 (`SubnetNode` makes it when the node is attached or its child is first edited).
 
 **Memory per node.** Nodes are made by the ten thousand, so empty parts cost nothing: a node's and a network's maps and
-sets that are usually empty are `LazyContainer`s (`core/lazyContainer.h`; MSVC's map and set allocate when empty), a
-float parameter's tags are an interned list shared by every node of the type, and the touch log is a vector (a deque of
+sets that are usually empty are `LazyContainer`s (`core/lazyContainer.h`; MSVC's map and set allocate when empty), the
+float parameters are a `FlatMap` (`core/flatMap.h`: one vector sorted by name, so a reference to a parameter lasts only
+until one is added or removed), a float parameter's tags are an interned list shared by every node of the type, and the touch log is a vector (a deque of
 its 16-byte entries allocates each one apart on MSVC). An empty `merge` in a network is 0.6 KB of live heap.
 `restoreSnapshot` diffs the live graph against the target and touches only what differs: nodes are removed, rebuilt
 (type, name or spare set changed), updated in place or added, then wiring is diffed (disconnects first, so no
