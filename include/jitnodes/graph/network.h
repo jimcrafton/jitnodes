@@ -207,7 +207,8 @@ public:
     static inline size_t anchorMinPoints = 1024;  // process-wide tuning knob; SIZE_MAX turns the boundaries off
 
     // Called by a node whenever its revision changes. The network remembers the last few so a caller that holds a watermark (a revision it
-    // has dealt with) can ask which nodes changed since, instead of looking at all of them.
+    // has dealt with) can ask which nodes changed since, instead of looking at all of them. A child network also logs the touch in its
+    // parent as a touch of the subnet node that owns it (as do its topology and display changes).
     void noteTouched(NodeId id, std::uint64_t revision);
     // The newest revision any node of this network was touched at (0 when none was).
     std::uint64_t touchRevision() const { return touchLog_.empty() ? touchedFloor_ : touchLog_.back().first; }
@@ -240,10 +241,7 @@ public:
     // Node::setFrozenGeometry(nullptr) unfreezes.
     // @scriptable release_gil
     void freezeNode(NodeId id);
-    void setDisplayNode(NodeId id) {
-        displayNode_ = id;
-        notifyOwner();
-    }
+    void setDisplayNode(NodeId id);
     // @scriptable release_gil
     GeometryHandle cookDisplay() { return cook(displayNode_); }
 
@@ -416,11 +414,11 @@ private:
     mutable bool timeAffectedValid_ = false;
     // Reverse indexes, kept in step with every change of wiring and of expression references: consumers_ holds one entry per wired
     // input (so a node wired twice into one consumer appears twice), referrers_ the nodes whose expressions mention a node name.
-    // referrers_ and suffixHint_ are ordered maps: an empty one costs a third of an empty hash map, and most subnets leave them empty.
-    std::unordered_map<NodeId, std::vector<NodeId>> consumers_;
-    std::map<std::string, std::set<NodeId>> referrers_;
+    // Lazy (LazyContainer): most subnets leave all but names_ empty, and an empty standard map allocates.
+    LazyContainer<std::unordered_map<NodeId, std::vector<NodeId>>> consumers_;
+    LazyContainer<std::map<std::string, std::set<NodeId>>> referrers_;
     std::unordered_map<std::string, NodeId> names_;
-    mutable std::map<std::string, size_t> suffixHint_;  // uniqueName: every number below the hint is taken for that stem
+    mutable LazyContainer<std::map<std::string, size_t>> suffixHint_;  // uniqueName: every number below the hint is taken for that stem
     void forgetName(const std::string& name);
     void markDownstream(NodeId id, std::unordered_set<NodeId>& seen);
     // A subnet's `parent.x` expressions follow the owner's parameters, so its cache goes stale with the owner's.
@@ -428,8 +426,10 @@ private:
     NodeId nextId_ = 1;
     uint32_t nextUid_ = 1;   // only the root's is used
     std::uint64_t topologyRevision_ = 0;
+    // Holds at least the newest maxTouchLog touches and at most twice that (trimmed in halves). A vector: a deque of these 16 byte entries
+    // allocates each one apart on MSVC.
     static constexpr size_t maxTouchLog = 8192;
-    std::deque<std::pair<std::uint64_t, NodeId>> touchLog_;
+    std::vector<std::pair<std::uint64_t, NodeId>> touchLog_;
     std::uint64_t touchedFloor_ = 0;   // the newest revision dropped from the log
     void bumpTopology(NodeId affected = invalidNodeId);   // also logs `affected` as touched; takes a number from a process-wide counter, so no two networks ever share a revision
     NodeId displayNode_ = invalidNodeId;

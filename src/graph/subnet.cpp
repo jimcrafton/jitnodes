@@ -33,6 +33,35 @@ SubnetNode::SubnetNode(std::string typeName, int inputCount, bool objectTransfor
     }
 }
 
+Network& SubnetNode::network() {
+    if (!inner_) {
+        inner_ = std::make_unique<Network>(1);
+        if (attachedTo_ != nullptr) {
+            inner_->setParent(attachedTo_, id());
+        }
+    }
+    return *inner_;
+}
+
+const Network& SubnetNode::network() const {
+    if (inner_) {
+        return *inner_;
+    }
+    static const Network none(1);
+    return none;
+}
+
+void SubnetNode::onAttached(Network& owner) {
+    attachedTo_ = &owner;
+    network().setParent(&owner, id());
+}
+
+void SubnetNode::releaseChildNetwork() {
+    if (attachedTo_ == nullptr && !isAssetInstance()) {
+        inner_.reset();
+    }
+}
+
 void SubnetNode::setTransformOffset(const Matrix2D& offset) {
     if (!objectTransform_) {
         Node::setTransformOffset(offset);
@@ -95,11 +124,13 @@ GeometryHandle SubnetNode::cookInner(const Network& outer, double time, const st
         bool previous;
         explicit PropagationGuard(Network& n) : net(n), previous(n.setPropagateToParent(false)) {}
         ~PropagationGuard() { net.setPropagateToParent(previous); }
-    } guard(inner_);
+    };
+    Network& inner = network();
+    PropagationGuard guard(inner);
 
-    inner_.setFps(outer.fps());
-    inner_.setTime(time);
-    inner_.setExternalInputs(externals);
+    inner.setFps(outer.fps());
+    inner.setTime(time);
+    inner.setExternalInputs(externals);
 
     std::vector<float> spare;   // every float, so `parent.tx` (the object transform) refreshes as a promoted one does
     for (const std::string& name : floatNames()) {
@@ -107,14 +138,14 @@ GeometryHandle SubnetNode::cookInner(const Network& outer, double time, const st
     }
     std::vector<std::string> ramps;   // the followed texts, so a ramp that itself follows an outer one counts
     for (const std::string& name : spareRampNames()) ramps.push_back(rampText(name));
-    if (refresh || !cooked_ || spare != lastSpare_ || ramps != lastSpareRamps_) inner_.invalidateReferencesTo("parent");
+    if (refresh || !cooked_ || spare != lastSpare_ || ramps != lastSpareRamps_) inner.invalidateReferencesTo("parent");
     lastSpare_ = std::move(spare);
     lastSpareRamps_ = std::move(ramps);
     cooked_ = true;
 
-    const NodeId output = inner_.displayNode();
+    const NodeId output = inner.displayNode();
     if (output == invalidNodeId) throw std::runtime_error(name() + ": the subnet has no output; set a display node inside it");
-    return inner_.cook(output);
+    return inner.cook(output);
 }
 
 const AssetParam* AssetNode::assetParam(const std::string& name) const {

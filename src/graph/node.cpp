@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <variant>
 
@@ -218,9 +219,9 @@ void Node::renameSpareRamp(const std::string& from, const std::string& to) {
     if (hasFloat(to) || hasString(to)) {
         throw std::runtime_error("parameter '" + to + "' already exists on '" + name_ + "'");
     }
-    auto entry = strings_.extract(from);
+    auto entry = strings_.edit().extract(from);
     entry.key() = to;
-    strings_.insert(std::move(entry));
+    strings_.edit().insert(std::move(entry));
     rampParams_.erase(from);
     rampParams_.insert(to);
     spareRamps_.erase(from);
@@ -270,15 +271,41 @@ std::vector<std::string> Node::floatNames() const {
     return names;
 }
 
-void Node::tagParam(const std::string& name, const std::string& tag) {
-    std::vector<std::string>& tags = floatParam(name).tags;
-    if (!tag.empty() && std::find(tags.begin(), tags.end(), tag) == tags.end()) tags.push_back(tag);
+namespace {
+
+// One shared copy of each distinct tag list. Lists no node holds any more are dropped when one is looked up again.
+std::shared_ptr<const std::vector<std::string>> internTags(std::vector<std::string> tags) {
+    if (tags.empty()) {
+        return nullptr;
+    }
+    static std::mutex mutex;
+    static std::map<std::vector<std::string>, std::weak_ptr<const std::vector<std::string>>> lists;
+    const std::lock_guard<std::mutex> lock(mutex);
+    std::weak_ptr<const std::vector<std::string>>& slot = lists[tags];
+    std::shared_ptr<const std::vector<std::string>> shared = slot.lock();
+    if (!shared) {
+        shared = std::make_shared<const std::vector<std::string>>(std::move(tags));
+        slot = shared;
+    }
+    return shared;
 }
 
-const std::vector<std::string>& Node::paramTags(const std::string& name) const { return floatParam(name).tags; }
+}  // namespace
+
+void Node::tagParam(const std::string& name, const std::string& tag) {
+    FloatParam& p = floatParam(name);
+    const std::vector<std::string>& tags = p.tagList();
+    if (!tag.empty() && std::find(tags.begin(), tags.end(), tag) == tags.end()) {
+        std::vector<std::string> more = tags;
+        more.push_back(tag);
+        p.tags = internTags(std::move(more));
+    }
+}
+
+const std::vector<std::string>& Node::paramTags(const std::string& name) const { return floatParam(name).tagList(); }
 
 bool Node::hasParamTag(const std::string& name, const std::string& tag) const {
-    const std::vector<std::string>& tags = floatParam(name).tags;
+    const std::vector<std::string>& tags = floatParam(name).tagList();
     return std::find(tags.begin(), tags.end(), tag) != tags.end();
 }
 
@@ -287,14 +314,14 @@ const std::vector<std::string>& Node::userParamTags(const std::string& name) con
 void Node::setParamTags(const std::string& name, std::vector<std::string> tags) {
     FloatParam& p = floatParam(name);
     std::vector<std::string> kept;
-    for (const std::string& tag : p.tags)
+    for (const std::string& tag : p.tagList())
         if (std::find(p.userTags.begin(), p.userTags.end(), tag) == p.userTags.end()) kept.push_back(tag);   // the declared ones
     std::vector<std::string> user;
     for (std::string& tag : tags)
         if (!tag.empty() && std::find(kept.begin(), kept.end(), tag) == kept.end() && std::find(user.begin(), user.end(), tag) == user.end()) user.push_back(std::move(tag));
     if (user == p.userTags) return;
-    p.tags = std::move(kept);
-    p.tags.insert(p.tags.end(), user.begin(), user.end());
+    kept.insert(kept.end(), user.begin(), user.end());
+    p.tags = internTags(std::move(kept));
     p.userTags = std::move(user);
     touch();   // the saved state changed; the cook did not
 }
@@ -307,7 +334,7 @@ void Node::addParamTag(const std::string& name, const std::string& tag) {
 
 std::optional<std::string> Node::paramTagValue(const std::string& name, const std::string& key) const {
     const std::string prefix = key + ":";
-    for (const std::string& tag : floatParam(name).tags)
+    for (const std::string& tag : floatParam(name).tagList())
         if (tag.compare(0, prefix.size(), prefix) == 0) return tag.substr(prefix.size());
     return std::nullopt;
 }
@@ -546,6 +573,8 @@ std::unique_ptr<Node> Node::clone() const {
     copy->name_ = name_;
     copy->inputCount_ = inputCount_;
     copy->copyStateFrom(*this);
+    // A clone is the node's state, never its child graph (snapshots keep that apart): what the type's constructor put there goes.
+    copy->releaseChildNetwork();
     return copy;
 }
 

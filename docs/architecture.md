@@ -360,6 +360,21 @@ Per node: `id` (preserved on load, so editors can keep references), `type`, `nam
 **Undo/redo** (`graph/history.h`). `History::commit(label)` records a `GraphSnapshot` (per node: its JSON text without
 wiring, type, name, spare names, input ids; plus display node and fps). Unchanged nodes share their text with the
 previous snapshot through `shared_ptr`, so 30 edits of a 60-node graph store about one graph plus 30 node texts.
+A subnet's contents are a child snapshot of their own; one that comes out the same as before keeps the previous child
+snapshot, a block of 64 ids whose entries all share their data with the previous snapshot keeps the previous block, and
+the list of asset instances is shared while it is the same. A snapshot made from a previous one does not walk a level: it
+redoes only the nodes the level's touch log (`Network::touchedSince`) names since then, plus the asset instances. Every
+edit logs a touch: a value, adding, removing and wiring a node, and a change inside a subnet, which the child network
+logs again in its parent as a touch of the subnet node (`noteTouched`; not during a cook). A removed id leaves the
+snapshot (`SnapshotNodes::erase`). If the result does not count the network's nodes, the snapshot walks every node
+instead. At 2000 subnets in one level, a step after an add takes 0.03 ms and keeps about 13 KB (475 KB before).
+A node's state in a snapshot is `Node::clone`, which keeps no child graph: a subnet's clone has no child network at all
+(`SubnetNode` makes it when the node is attached or its child is first edited).
+
+**Memory per node.** Nodes are made by the ten thousand, so empty parts cost nothing: a node's and a network's maps and
+sets that are usually empty are `LazyContainer`s (`core/lazyContainer.h`; MSVC's map and set allocate when empty), a
+float parameter's tags are an interned list shared by every node of the type, and the touch log is a vector (a deque of
+its 16-byte entries allocates each one apart on MSVC). An empty `merge` in a network is 0.6 KB of live heap.
 `restoreSnapshot` diffs the live graph against the target and touches only what differs: nodes are removed, rebuilt
 (type, name or spare set changed), updated in place or added, then wiring is diffed (disconnects first, so no
 intermediate state can contain a cycle). Every node not touched and not downstream of a touched one keeps its cooked

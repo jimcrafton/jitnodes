@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "jitnodes/audio/audioStep.h"
+#include "jitnodes/core/lazyContainer.h"
 #include "jitnodes/core/matrix2d.h"
 #include "jitnodes/geo/geometry.h"
 #include "jitnodes/graph/animation.h"
@@ -325,6 +326,8 @@ public:
     virtual Network* childNetwork() { return nullptr; }
     virtual const Network* childNetwork() const { return nullptr; }
     virtual bool isAssetInstance() const { return false; }  // child graph comes from the asset definition, not the file
+    // Drops the child network of a node in no network (clone uses it: a clone keeps no child graph). Nothing for other nodes.
+    virtual void releaseChildNetwork() {}
     virtual bool childDependsOnTime() const { return false; }
     // True for nodes that read the playhead (CookContext::time) themselves, such as a simulation: the network recooks them when the time changes.
     virtual bool dependsOnPlayhead() const { return false; }
@@ -345,7 +348,8 @@ public:
 
     // A node of the same type, name, input count and saved state, outside any network (no id, no wiring, nothing cooked, so it is dirty). Made through
     // the registry. The saved state is what save writes: the standard body and the node type's own fields. A subnet's child graph is not copied
-    // (it is not part of the body). Geometry is shared, not copied: a GeometryHandle never changes.
+    // (it is not part of the body): a subnet's clone has an empty child, whatever its type's constructor puts there. Geometry is shared, not
+    // copied: a GeometryHandle never changes.
     // @scriptable ignore=true
     std::unique_ptr<Node> clone() const;
     // Makes this node's saved state equal to `source`'s without text: the uid, position, bypass, freeze, tags, spare and all parameters with their
@@ -423,8 +427,11 @@ private:
         FloatParam& operator=(FloatParam&&) = default;
         float value = 0.0f;
         float resolved = 0.0f;
-        std::vector<std::string> tags;       // the declared ones, then the user's
+        // The declared ones, then the user's. Interned (internTags): every node of a type shares its parameters' lists.
+        std::shared_ptr<const std::vector<std::string>> tags;
         std::vector<std::string> userTags;   // the part of tags a person added; the only part a file keeps
+        const std::vector<std::string>& tagList() const { return tags ? *tags : emptyTags(); }
+        static const std::vector<std::string>& emptyTags() { static const std::vector<std::string> none; return none; }
         std::unique_ptr<Animation> animation;
         bool animated() const { return animation && (!animation->expression.empty() || !animation->keys.empty()); }
         const std::string& expression() const { return animation ? animation->expression : emptyText(); }
@@ -454,12 +461,12 @@ private:
     int inputCount_ = 0;
     Network* network_ = nullptr;
     std::map<std::string, FloatParam> floats_;
-    std::map<std::string, std::string> strings_;
-    std::set<std::string> rampParams_;
-    std::map<std::string, GeometryHandle> geometries_;
-    std::set<std::string> referencedNodes_;
-    std::set<std::string> spare_;
-    std::set<std::string> spareRamps_;
+    LazyContainer<std::map<std::string, std::string>> strings_;
+    LazyContainer<std::set<std::string>> rampParams_;
+    LazyContainer<std::map<std::string, GeometryHandle>> geometries_;
+    LazyContainer<std::set<std::string>> referencedNodes_;
+    LazyContainer<std::set<std::string>> spare_;
+    LazyContainer<std::set<std::string>> spareRamps_;
     std::vector<std::string> tags_;
     bool dirty_ = true;
     bool bypassed_ = false;

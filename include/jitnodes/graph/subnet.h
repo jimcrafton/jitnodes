@@ -23,13 +23,16 @@ class SubnetNode : public Node {
 public:
     SubnetNode(std::string typeName, int inputCount, bool objectTransform = true);
 
-    Network& network() { return inner_; }
-    const Network& network() const { return inner_; }
+    // The child network is made when the node is attached to a network or its child is first edited; until then (a clone kept by a
+    // snapshot) the const accessors see a shared empty network.
+    Network& network();
+    const Network& network() const;
 
-    Network* childNetwork() override { return &inner_; }
-    const Network* childNetwork() const override { return &inner_; }
-    bool childDependsOnTime() const override { return inner_.anyDependsOnTime(); }
-    void onAttached(Network& owner) override { inner_.setParent(&owner, id()); }
+    Network* childNetwork() override { return &network(); }
+    const Network* childNetwork() const override { return &network(); }
+    bool childDependsOnTime() const override { return inner_ && inner_->anyDependsOnTime(); }
+    void onAttached(Network& owner) override;
+    void releaseChildNetwork() override;
 
     bool hasObjectTransform() const override { return objectTransform_; }
     bool hasTransformOffset() const override { return objectTransform_; }
@@ -50,7 +53,8 @@ protected:
     GeometryHandle cookInner(const Network& outer, double time, const std::vector<GeometryHandle>& externals, bool refresh);
 
 private:
-    Network inner_{1};
+    std::unique_ptr<Network> inner_;
+    Network* attachedTo_ = nullptr;
     bool objectTransform_;
     Matrix2D offset_;
     std::vector<float> lastSpare_;

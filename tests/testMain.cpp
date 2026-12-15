@@ -3181,6 +3181,105 @@ TEST(subnetsSupportSeveralInputsAndReportErrors) {
 
 // The object transform of a subnet: the transform node's parameters and offset, applied after the contents.
 
+TEST(aSnapshotKeepsTheChildSnapshotsAndBlocksOfUnchangedSubnets) {
+    Network net;
+    const NodeId outer = net.addNode("subnet", "outer");
+    Network& holder = subnetOf(net, outer).network();
+    std::vector<NodeId> subnets;
+    for (int i = 0; i < 200; ++i) {
+        const NodeId sub = holder.addNode("subnet");
+        subnetOf(holder, sub).network().addNode("line");
+        subnets.push_back(sub);
+    }
+    const GraphSnapshot before = snapshotNetwork(net);
+    holder.addNode("null");   // a new node next to them: the holder's topology changes, so its level is walked in full
+    const GraphSnapshot after = snapshotNetwork(net, &before);
+    CHECK(!sameGraph(before, after));
+    const GraphSnapshot& was = *before.nodes.at(outer).child;
+    const GraphSnapshot& now = *after.nodes.at(outer).child;
+    for (const NodeId sub : subnets) {
+        CHECK(now.nodes.at(sub).child == was.nodes.at(sub).child);
+    }
+    std::size_t shared = 0;
+    for (std::size_t i = 0; i < now.nodes.chunks().size() && i < was.nodes.chunks().size(); ++i) {
+        shared += now.nodes.chunks()[i].second == was.nodes.chunks()[i].second ? 1 : 0;
+    }
+    CHECK(shared + 1 >= was.nodes.chunks().size());   // only the block that holds the new node differs
+    CHECK(now.volatileNodes == was.volatileNodes);   // the same subnets: the list is shared, not copied
+
+    restoreSnapshot(net, before, &after);
+    CHECK(holder.nodeCount() == 200u);
+    CHECK(sameGraph(snapshotNetwork(net), before));
+}
+
+TEST(anEditDeepInsideNestedSubnetsReachesTheIncrementalSnapshotAndItsUndo) {
+    Network net;
+    const NodeId outer = net.addNode("subnet", "outer");
+    Network& middle = subnetOf(net, outer).network();
+    const NodeId inner = middle.addNode("subnet", "inner");
+    Network& deep = subnetOf(middle, inner).network();
+    const NodeId line = deep.addNode("line", "l");
+    const NodeId other = deep.addNode("null", "m");
+    deep.setDisplayNode(line);
+    for (int i = 0; i < 50; ++i) {
+        middle.addNode("subnet");   // siblings that are not touched
+    }
+
+    const GraphSnapshot base = snapshotNetwork(net);
+    const GraphSnapshot same = snapshotNetwork(net, &base);
+    CHECK(sameGraph(base, same));
+    CHECK(same.nodes.at(outer).child == base.nodes.at(outer).child);
+
+    deep.node(line).setFloat("length", 42.0f);   // a value
+    const GraphSnapshot valued = snapshotNetwork(net, &same);
+    CHECK(!sameGraph(same, valued));
+    deep.setDisplayNode(other);                  // the display node, which is no node edit
+    const GraphSnapshot shown = snapshotNetwork(net, &valued);
+    CHECK(!sameGraph(valued, shown));
+    deep.connect(line, other, 0);                // wiring
+    const GraphSnapshot wired = snapshotNetwork(net, &shown);
+    CHECK(!sameGraph(shown, wired));
+
+    restoreSnapshot(net, base, &wired);
+    CHECK(deep.node(line).getFloat("length") != 42.0f);
+    CHECK(deep.displayNode() == line);
+    CHECK(deep.inputOf(other, 0) == invalidNodeId);
+    CHECK(sameGraph(snapshotNetwork(net), base));
+}
+
+TEST(addsAndRemovesAreSnapshottedFromTheTouchLogAndUndoBothWays) {
+    Network net;
+    std::vector<NodeId> ids;
+    for (int i = 0; i < 300; ++i) {
+        ids.push_back(net.addNode("line"));
+    }
+    const NodeId merge = net.addNode("merge", "all");
+    net.connect(ids[0], merge, 0);
+    const GraphSnapshot a = snapshotNetwork(net);
+
+    net.removeNode(ids[0]);                       // the merge's input goes with it
+    const NodeId added = net.addNode("null", "added");
+    net.connect(ids[1], added, 0);
+    const GraphSnapshot b = snapshotNetwork(net, &a);
+    CHECK(b.nodes.size() == net.nodeCount());
+    CHECK(b.nodes.count(ids[0]) == 0 && b.nodes.count(added) == 1);
+    CHECK(b.nodes.at(merge).meta->inputs.empty() || b.nodes.at(merge).meta->inputs[0] == invalidNodeId);
+    CHECK(sameGraph(b, snapshotNetwork(net)));   // the same as a snapshot that walks everything
+
+    const NodeId reused = net.addNodeWithId(ids[0], "null", "reused");   // an id taken again by another node
+    const GraphSnapshot c = snapshotNetwork(net, &b);
+    CHECK(c.nodes.at(reused).meta->type == "null");
+    CHECK(sameGraph(c, snapshotNetwork(net)));
+
+    restoreSnapshot(net, a, &c);
+    CHECK(net.hasNode(ids[0]) && net.node(ids[0]).typeName() == "line" && !net.hasNode(added));
+    CHECK(net.inputOf(merge, 0) == ids[0]);
+    CHECK(sameGraph(snapshotNetwork(net), a));
+    restoreSnapshot(net, c, &a);
+    CHECK(net.node(reused).typeName() == "null" && net.hasNode(added));
+    CHECK(sameGraph(snapshotNetwork(net), c));
+}
+
 TEST(aMergeOfOneInputHandsItsGeometryOnWithoutACopy) {
     Network net;
     const NodeId line = net.addNode("line");

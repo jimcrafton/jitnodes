@@ -89,10 +89,24 @@ const Network::Slot& Network::slot(NodeId id) const {
 
 void Network::noteTouched(NodeId id, std::uint64_t revision) {
     touchLog_.emplace_back(revision, id);
-    while (touchLog_.size() > maxTouchLog) {
-        touchedFloor_ = touchLog_.front().first;
-        touchLog_.pop_front();
+    if (touchLog_.size() > 2 * maxTouchLog) {
+        const std::size_t drop = touchLog_.size() - maxTouchLog;
+        touchedFloor_ = touchLog_[drop - 1].first;
+        touchLog_.erase(touchLog_.begin(), touchLog_.begin() + std::ptrdiff_t(drop));
     }
+    // A change inside a subnet is a change of the subnet node to the network around it, so a snapshot there redoes only touched subnets.
+    // Not during a cook: edits are refused then, and what a cook writes (a loop's counters) it puts back; it may run on several threads.
+    if (parent_ != nullptr && !root().cooking_) {
+        parent_->noteTouched(owner_, revision);
+    }
+}
+
+void Network::setDisplayNode(NodeId id) {
+    displayNode_ = id;
+    if (parent_ != nullptr && !root().cooking_) {
+        parent_->noteTouched(owner_, Node::freshRevision());
+    }
+    notifyOwner();
 }
 
 bool Network::touchedSince(std::uint64_t watermark, std::vector<NodeId>& out) const {
@@ -119,6 +133,8 @@ void Network::bumpTopology(NodeId affected) {
     topologyRevision_ = ++counter;
     if (affected != invalidNodeId) {
         noteTouched(affected, Node::freshRevision());
+    } else if (parent_ != nullptr && !root().cooking_) {
+        parent_->noteTouched(owner_, Node::freshRevision());
     }
 }
 

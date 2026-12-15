@@ -86,6 +86,8 @@ struct NodeSnapshot {
     uint64_t revision = 0;                    // Node::revision() when the clone was made; the next snapshot reuses the clone while the node still has it
     std::shared_ptr<const GraphSnapshot> child;  // a subnet's contents, snapshotted the same way so an edit inside costs what an edit at the root does
     std::shared_ptr<const NodeMeta> meta;     // shared with the previous snapshot while it is unchanged, so copying and comparing stay cheap
+    // Holds the very same state, child and meta as `o` (not only equal ones).
+    bool sharesAllWith(const NodeSnapshot& o) const { return state == o.state && revision == o.revision && child == o.child && meta == o.meta; }
 };
 
 // The nodes of a snapshot by id, in blocks of 64 ids that snapshots share: copying one copies a pointer per block, writing a node copies
@@ -168,6 +170,55 @@ public:
         }
     }
 
+    void erase(NodeId id) {
+        const std::uint32_t key = id >> kBlockBits;
+        auto block = std::lower_bound(chunks_.begin(), chunks_.end(), key, [](const Chunks::value_type& c, std::uint32_t k) { return c.first < k; });
+        if (block == chunks_.end() || block->first != key) {
+            return;
+        }
+        const auto& entries = block->second->entries;
+        const auto at = std::lower_bound(entries.begin(), entries.end(), id, [](const Entry& e, NodeId k) { return e.first < k; });
+        if (at == entries.end() || at->first != id) {
+            return;
+        }
+        if (entries.size() == 1) {
+            chunks_.erase(block);
+        } else {
+            if (block->second.use_count() != 1) {
+                block->second = std::make_shared<Chunk>(*block->second);
+            }
+            auto& mine = block->second->entries;
+            mine.erase(std::lower_bound(mine.begin(), mine.end(), id, [](const Entry& e, NodeId k) { return e.first < k; }));
+        }
+        --size_;
+    }
+
+    // Takes `previous`'s block in place of each of these blocks whose entries share all they hold with it, so a snapshot that rebuilt
+    // its blocks keeps in memory only the ones that changed.
+    void shareUnchanged(const SnapshotNodes& previous) {
+        auto theirs = previous.chunks_.begin();
+        for (auto& [key, chunk] : chunks_) {
+            while (theirs != previous.chunks_.end() && theirs->first < key) {
+                ++theirs;
+            }
+            if (theirs == previous.chunks_.end()) {
+                return;
+            }
+            if (theirs->first != key || theirs->second == chunk || theirs->second->entries.size() != chunk->entries.size()) {
+                continue;
+            }
+            const auto& mine = chunk->entries;
+            const auto& old = theirs->second->entries;
+            bool same = true;
+            for (std::size_t k = 0; k < mine.size() && same; ++k) {
+                same = mine[k].first == old[k].first && mine[k].second.sharesAllWith(old[k].second);
+            }
+            if (same) {
+                chunk = theirs->second;
+            }
+        }
+    }
+
 private:
     static constexpr unsigned kBlockBits = 6;
 
@@ -187,7 +238,9 @@ struct GraphSnapshot {
     std::uint64_t topology = 0;
     std::uint64_t touchMark = 0;
     bool incremental = false;
-    std::vector<NodeId> volatileNodes;  // subnets and asset instances: their contents change without touching the node
+    // Asset instances, whose contents change without a touch (a definition update); redone by every snapshot. A subnet's own edits are
+    // logged as touches of the subnet node (Network::noteTouched), so it is redone only when touched. Shared while the same.
+    std::shared_ptr<const std::vector<NodeId>> volatileNodes;
 };
 
 // @scriptable ignore=true

@@ -1201,15 +1201,18 @@ void unlockAssetInstance(Network& net, NodeId id) {
 
 size_t outdatedAssetInstances(const Network& net, const std::string& typeName) { return countOutdated(net, typeName); }
 
-GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous) {
+namespace {
+
+// One level of snapshotNetwork. `allowPartial`: start from `previous` and redo only the nodes its network logged as touched since (adds,
+// removes and wiring are logged too, and a subnet is touched by any edit inside it), plus the asset instances.
+GraphSnapshot snapshotLevel(const Network& net, const GraphSnapshot* previous, bool allowPartial) {
     GraphSnapshot snap;
     std::vector<NodeId> redo;
     bool partial = false;
-    if (previous && previous->incremental && previous->topology == net.topologyRevision() && previous->nodes.size() == net.nodeCount() &&
-        net.touchedSince(previous->touchMark, redo)) {
+    if (allowPartial && previous && previous->incremental && net.touchedSince(previous->touchMark, redo)) {
         partial = true;
         snap.nodes = previous->nodes;
-        redo.insert(redo.end(), previous->volatileNodes.begin(), previous->volatileNodes.end());
+        if (previous->volatileNodes) redo.insert(redo.end(), previous->volatileNodes->begin(), previous->volatileNodes->end());
         std::sort(redo.begin(), redo.end());
         redo.erase(std::unique(redo.begin(), redo.end()), redo.end());
     }
@@ -1218,7 +1221,20 @@ GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous)
     snap.topology = net.topologyRevision();
     snap.touchMark = net.touchRevision();
     snap.incremental = true;
+    std::vector<NodeId> volatileNodes;
+    if (partial && previous->topology != net.topologyRevision()) {
+        // Nodes were added or removed: the asset instances are found again among those redone, the removed ones leave.
+        if (previous->volatileNodes) {
+            for (const NodeId id : *previous->volatileNodes) {
+                if (net.hasNode(id) && !std::binary_search(redo.begin(), redo.end(), id)) volatileNodes.push_back(id);
+            }
+        }
+    }
     for (NodeId id : partial ? redo : net.nodeIds()) {
+        if (!net.hasNode(id)) {
+            snap.nodes.erase(id);   // removed since the previous snapshot
+            continue;
+        }
         const Node& n = net.node(id);
         NodeSnapshot s;
         NodeMeta meta;
@@ -1245,9 +1261,36 @@ GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous)
             if (old && old->state->hasSameStateAs(*state)) s.state = old->state;
             else s.state = std::move(state);
         }
-        if (ownsChild) s.child = std::make_shared<const GraphSnapshot>(snapshotNetwork(*child, old ? old->child.get() : nullptr));
-        if (child != nullptr) snap.volatileNodes.push_back(id);
+        if (ownsChild) {
+            GraphSnapshot inner = snapshotNetwork(*child, old ? old->child.get() : nullptr);
+            // An unchanged child keeps the snapshot it had, so a step that walks many subnets keeps no new copy of each.
+            if (old && old->child && sameGraph(*old->child, inner)) s.child = old->child;
+            else s.child = std::make_shared<const GraphSnapshot>(std::move(inner));
+        }
+        if (child != nullptr && !ownsChild) volatileNodes.push_back(id);   // an owned child's edits are logged as touches of its subnet
         snap.nodes.set(id, std::move(s));
+    }
+    if (partial && previous->topology == net.topologyRevision()) {
+        snap.volatileNodes = previous->volatileNodes;   // the same topology: the same asset instances
+    } else {
+        std::sort(volatileNodes.begin(), volatileNodes.end());
+        volatileNodes.erase(std::unique(volatileNodes.begin(), volatileNodes.end()), volatileNodes.end());
+        if (previous && previous->volatileNodes && *previous->volatileNodes == volatileNodes) {
+            snap.volatileNodes = previous->volatileNodes;
+        } else if (!volatileNodes.empty()) {
+            snap.volatileNodes = std::make_shared<const std::vector<NodeId>>(std::move(volatileNodes));
+        }
+    }
+    if (previous) snap.nodes.shareUnchanged(previous->nodes);
+    return snap;
+}
+
+}  // namespace
+
+GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous) {
+    GraphSnapshot snap = snapshotLevel(net, previous, true);
+    if (snap.nodes.size() != net.nodeCount()) {
+        snap = snapshotLevel(net, previous, false);   // the log missed a change: walk every node (still sharing what is unchanged)
     }
     return snap;
 }
