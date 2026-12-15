@@ -1486,8 +1486,8 @@ std::pair<double, double> cubicAt(const CubicPath& path, size_t s, double t) {
 
 TEST(rectPathIsFourStraightSidesOrRoundedCornersClampedToHalfTheShorterSide) {
     const CubicPath plain = rectPath(10, 20, 100, 50, 0, 0);
-    CHECK(plain.x.size() == 12);
-    CHECK(near(plain.x[0], 10) && near(plain.y[0], 20) && near(plain.x[3], 110) && near(plain.y[6], 70));
+    CHECK(plain.x.size() == 24);   // two anchors a corner, always
+    CHECK(near(plain.x[0], 10) && near(plain.y[0], 20) && near(plain.x[6], 110) && near(plain.y[12], 70));
     const CubicPath flipped = rectPath(110, 70, -100, -50, 0, 0);
     CHECK(near(flipped.x[0], 10) && near(flipped.y[0], 20));
 
@@ -1499,8 +1499,10 @@ TEST(rectPathIsFourStraightSidesOrRoundedCornersClampedToHalfTheShorterSide) {
     const CubicPath clamped = rectPath(0, 0, 100, 50, 1000, 0);
     const PathBox box = anchorBox(clamped);
     CHECK(near(box.minX, 0) && near(box.maxX, 100) && near(box.minY, 0) && near(box.maxY, 50));
-    CHECK(clamped.x.size() == 18);   // the short sides are used up: four arcs and the two long sides
-    CHECK(rectPath(0, 0, 50, 50, 25, 0).x.size() == 12);   // a square rounded by half its side is four arcs
+    CHECK(clamped.x.size() == 24);   // the short sides used up are zero-length segments, still there
+    const CubicPath disc = rectPath(0, 0, 50, 50, 25, 0);
+    CHECK(disc.x.size() == 24);
+    CHECK(near(disc.x[3], disc.x[6]) && near(disc.y[3], disc.y[6]));   // a square rounded by half its side: its sides have no length
 
     const CubicPath turned = rectPath(0, 0, 100, 50, 0, 90);
     const PathBox t = anchorBox(turned);
@@ -1523,22 +1525,37 @@ TEST(ellipsePathIsFourCubicArcsOnTheEllipse) {
 
 TEST(polygonAndStarPathsPutTheirCornersOnTheirCircles) {
     const CubicPath hex = polygonPath(0, 0, 50, 6, 0, 0);
-    CHECK(hex.x.size() == 18);
+    CHECK(hex.x.size() == 36);
     CHECK(near(hex.x[0], 0) && near(hex.y[0], -50));   // the first corner straight up
     for (size_t i = 0; i < hex.x.size(); i += 3) {
         CHECK(near(std::hypot(hex.x[i], hex.y[i]), 50));
     }
-    CHECK(polygonPath(0, 0, 50, 1, 0, 0).x.size() == 9);    // clamped to 3 sides
-    CHECK(polygonPath(0, 0, 50, 500, 0, 0).x.size() == 64 * 3);
+    CHECK(polygonPath(0, 0, 50, 1, 0, 0).x.size() == 18);   // clamped to 3 sides
+    CHECK(polygonPath(0, 0, 50, 500, 0, 0).x.size() == 64 * 6);
     CHECK(polygonPath(0, 0, 50, 6, 0, 5).x.size() == 36);
 
     const CubicPath star = starPath(0, 0, 50, 20, 5, 0, 0);
-    CHECK(star.x.size() == 30);
+    CHECK(star.x.size() == 60);
     for (size_t i = 0; i < star.x.size(); i += 3) {
-        CHECK(near(std::hypot(star.x[i], star.y[i]), (i / 3) % 2 == 0 ? 50 : 20));
+        CHECK(near(std::hypot(star.x[i], star.y[i]), (i / 6) % 2 == 0 ? 50 : 20));   // two anchors on each corner
     }
     const CubicPath rounded = starPath(0, 0, 50, 20, 5, 0, 4);
     CHECK(rounded.x.size() == 60);   // inner (concave) corners are rounded too
+}
+
+TEST(shapePathPointCountsDependOnTheCornersNeverOnTheRadius) {
+    for (double radius : {0.0, 0.001, 3.0, 12.0, 1000.0}) {
+        CHECK(rectPath(0, 0, 100, 50, radius, 0).x.size() == 24);
+        CHECK(polygonPath(0, 0, 50, 5, 0, radius).x.size() == 30);
+        CHECK(starPath(0, 0, 50, 20, 6, 0, radius).x.size() == 72);
+    }
+    // Radius 0 still draws a sharp corner: the arc is a segment of no length with its handles on the corner.
+    const CubicPath sharp = rectPath(10, 20, 100, 50, 0, 0);
+    for (size_t k = 0; k < 4; ++k) {
+        CHECK(near(sharp.x[k], 10) && near(sharp.y[k], 20));
+    }
+    const auto onSide = cubicAt(sharp, 1, 0.5);   // the straight top side
+    CHECK(near(onSide.first, 60) && near(onSide.second, 20));
 }
 
 TEST(shapeGeneratorNodesCookOneClosedCubicAndSayTheirLimits) {
@@ -1561,7 +1578,7 @@ TEST(shapeGeneratorNodesCookOneClosedCubicAndSayTheirLimits) {
     CHECK(net.node(star).floatMaximum("points", value) && value == 64.0f);
     CHECK(!net.node(star).floatMinimum("cx", value));
     net.node(star).setFloat("points", 7.0f);
-    CHECK(net.cook(star)->pointCount() == 42);
+    CHECK(net.cook(star)->pointCount() == 84);
 }
 
 TEST(referencedNodesNameWhatExpressionsRead) {

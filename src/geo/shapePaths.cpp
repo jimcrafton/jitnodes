@@ -40,9 +40,6 @@ CubicPath fromSegments(const std::vector<Segment>& segments) {
 }
 
 void straight(std::vector<Segment>& segments, P from, P to) {
-    if (length(to - from) < 1e-6) {
-        return;
-    }
     segments.push_back({from, from + (to - from) * (1.0 / 3.0), from + (to - from) * (2.0 / 3.0)});
 }
 
@@ -78,11 +75,10 @@ CubicPath roundedPolygonPath(const std::vector<double>& corners, double radius) 
         return {};
     }
     const auto corner = [&corners, n](std::size_t i) { return P{corners[2 * (i % n)], corners[2 * (i % n) + 1]}; };
-    // Each corner: where the rounding starts (on the side coming in) and ends (on the side going out), and the arc's handles; no arc when the
-    // corner is not rounded.
+    // Each corner: where the rounding starts (on the side coming in) and ends (on the side going out), and the arc's handles; all four at the
+    // corner when it is not rounded.
     struct Round {
         P start, end, out, in;
-        bool arc = false;
     };
     std::vector<Round> rounds(n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -92,6 +88,8 @@ CubicPath roundedPolygonPath(const std::vector<double>& corners, double radius) 
         Round& r = rounds[i];
         r.start = c;
         r.end = c;
+        r.out = c;
+        r.in = c;
         const double toPrev = length(prev - c);
         const double toNext = length(next - c);
         if (radius <= 0.0 || toPrev < 1e-9 || toNext < 1e-9) {
@@ -111,14 +109,11 @@ CubicPath roundedPolygonPath(const std::vector<double>& corners, double radius) 
         r.end = c + v * d;
         r.out = r.start - u * h;
         r.in = r.end - v * h;
-        r.arc = true;
     }
     std::vector<Segment> segments;
     for (std::size_t i = 0; i < n; ++i) {
         const Round& r = rounds[i];
-        if (r.arc) {
-            segments.push_back({r.start, r.out, r.in});
-        }
+        segments.push_back({r.start, r.out, r.in});
         straight(segments, r.end, rounds[(i + 1) % n].start);
     }
     return fromSegments(segments);

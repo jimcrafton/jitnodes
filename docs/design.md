@@ -585,9 +585,12 @@ point's value for ints (ties take the later point); primitive attributes are car
   - `polygon`: `cx`, `cy`, `radius`, `sides` (3..64), `rotation`, `cornerRadius`; the first corner straight up.
   - `star`: `cx`, `cy`, `outer`, `inner`, `points` (3..64), `rotation`, `cornerRadius`; tips on `outer`, the corners between on `inner`.
   - Lengths are tagged `quantity:length`, `rotation` `quantity:angle`; sides and points say 3..64 and radii 0 through `floatMinimum` /
-    `floatMaximum`. A corner radius is clamped so a rounding takes at most half of each side next to it; a corner with radius 0 is one
-    anchor and a rounded one two (an arc of one cubic), and straight runs shorter than 1e-6 are left out, so the point count changes with
-    the radius.
+    `floatMaximum`. A corner radius is clamped so a rounding takes at most half of each side next to it. Every corner of rect, polygon
+    and star is always two anchors joined by an arc of one cubic, then a straight side: 6 points a corner. With radius 0 the two anchors
+    and the arc's handles sit on the corner (a zero-length segment, drawn as a sharp corner), and a side used up by its roundings is a
+    zero-length segment too. So the point count depends only on `sides` / `points` (rect 24, polygon 6 x sides, star 12 x points,
+    ellipse 12), never on a radius: animating a corner radius up from 0 keeps the topology, which point-wise nodes downstream, morphs,
+    motion blur and animation layers rely on.
 - `resample`: per primitive, by `count` or by `spacing` (> 0 wins). Open curves keep both endpoints; closed curves
   keep the first point and do not repeat it. Points not owned by a primitive are dropped.
 - `subdivide`: Chaikin corner cutting, `iterations` 0..10. Open curves keep their endpoints; closed curves double

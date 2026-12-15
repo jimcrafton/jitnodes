@@ -5,8 +5,9 @@
 namespace jitnodes {
 
 // The control points of one closed cubic path, in the layout of a closed PrimKind::cubic (anchor, out handle, in handle, ...; 3n points).
-// The paths run clockwise on a y-down page. Rounded corners are circular arcs of one cubic each; a corner whose radius is 0 is a single anchor,
-// a rounded one two, so the point count changes when a radius goes from 0 to more.
+// The paths run clockwise on a y-down page. Every corner is two anchors joined by a circular arc of one cubic; with radius 0 both anchors
+// and the arc's handles sit on the corner (a zero-length segment), so the point count depends only on the corners, never on a radius, and
+// a radius can be animated up from 0 without changing the topology.
 // @scriptable ignore=true
 struct CubicPath {
     std::vector<float> x;
@@ -14,7 +15,7 @@ struct CubicPath {
 };
 
 // Corners (x, y pairs, in order) joined by straight sides, each corner rounded by `radius`, clamped so that no rounding takes more than half of
-// either side next to it. Straight runs shorter than 1e-6 are left out (a square rounded by half its side is four arcs).
+// either side next to it. 6 points per corner (an arc and a side), always: a side used up by its two roundings is a zero-length segment.
 CubicPath roundedPolygonPath(const std::vector<double>& corners, double radius);
 
 // x, y the top-left corner, width and height (negative ones are measured the other way), turned by `rotation` degrees about the centre.
