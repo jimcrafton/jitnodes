@@ -316,10 +316,11 @@ public:
     std::string traceJson() const;
     void writeTrace(const std::string& path) const;
 
-    // A network owned by a subnet node shares its parent's kernel cache and thread pool.
-    KernelCompiler& compiler() { return parent_ ? parent_->compiler() : ownCompiler_; }
-    const KernelCompiler& compiler() const { return parent_ ? parent_->compiler() : ownCompiler_; }
-    ThreadPool* pool() const { return parent_ ? parent_->pool() : pool_.get(); }
+    // A network owned by a subnet node shares its parent's kernel cache and thread pool, and keeps none of its own. A root makes its own the
+    // first time it cooks or is asked for them (call these on one thread before cooking from several).
+    KernelCompiler& compiler() { return parent_ ? parent_->compiler() : ownCompiler(); }
+    const KernelCompiler& compiler() const { return parent_ ? parent_->compiler() : ownCompiler(); }
+    ThreadPool* pool() const { return parent_ ? parent_->pool() : ownPool(); }
     Network* parent() const { return parent_; }
     NodeId ownerNode() const { return owner_; }
     // Node uids (Node::uid) come from one counter per document, kept by the root network. reserveUid is for a node loaded with a saved uid:
@@ -328,10 +329,7 @@ public:
     void reserveUid(uint32_t uid) { Network& r = root(); if (uid >= r.nextUid_) r.nextUid_ = uid + 1; }
     // The uids of the subnets around this network, outermost first, each followed by '/'; the start of every shape key made inside it.
     std::string keyPrefix() const;
-    void setParent(Network* parent, NodeId owner) {
-        parent_ = parent;
-        owner_ = owner;
-    }
+    void setParent(Network* parent, NodeId owner);
     // Edits inside a child network dirty the owning subnet node. The subnet turns this off while it updates its
     // own child during a cook. Returns the previous setting.
     bool setPropagateToParent(bool enabled) {
@@ -418,10 +416,11 @@ private:
     mutable bool timeAffectedValid_ = false;
     // Reverse indexes, kept in step with every change of wiring and of expression references: consumers_ holds one entry per wired
     // input (so a node wired twice into one consumer appears twice), referrers_ the nodes whose expressions mention a node name.
+    // referrers_ and suffixHint_ are ordered maps: an empty one costs a third of an empty hash map, and most subnets leave them empty.
     std::unordered_map<NodeId, std::vector<NodeId>> consumers_;
-    std::unordered_map<std::string, std::set<NodeId>> referrers_;
+    std::map<std::string, std::set<NodeId>> referrers_;
     std::unordered_map<std::string, NodeId> names_;
-    mutable std::unordered_map<std::string, size_t> suffixHint_;  // uniqueName: every number below the hint is taken for that stem
+    mutable std::map<std::string, size_t> suffixHint_;  // uniqueName: every number below the hint is taken for that stem
     void forgetName(const std::string& name);
     void markDownstream(NodeId id, std::unordered_set<NodeId>& seen);
     // A subnet's `parent.x` expressions follow the owner's parameters, so its cache goes stale with the owner's.
@@ -434,7 +433,11 @@ private:
     std::uint64_t touchedFloor_ = 0;   // the newest revision dropped from the log
     void bumpTopology(NodeId affected = invalidNodeId);   // also logs `affected` as touched; takes a number from a process-wide counter, so no two networks ever share a revision
     NodeId displayNode_ = invalidNodeId;
-    KernelCompiler ownCompiler_;
+    // Made on first use and dropped when the network gets a parent, so subnets (and their copies in undo snapshots) carry none.
+    KernelCompiler& ownCompiler() const;
+    ThreadPool* ownPool() const;
+    mutable std::unique_ptr<KernelCompiler> ownCompiler_;
+    size_t threads_ = 0;
     void notifyOwner(bool structural = true) {
         if (parent_ && propagateToParent_) parent_->markDirty(owner_, structural);
     }
@@ -454,7 +457,7 @@ private:
     std::atomic<bool> cancelRequested_{false};
     std::atomic<size_t> progressDone_{0}, progressTotal_{0};   // the root's; nested networks add to it
     ProgressCallback progressCallback_;
-    std::unique_ptr<ThreadPool> pool_;
+    mutable std::unique_ptr<ThreadPool> pool_;
     std::atomic<bool> traceEnabled_{false};
     std::atomic<bool> stampAnonymousShapes_{false};
     mutable std::mutex traceMutex_;

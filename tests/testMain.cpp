@@ -3181,6 +3181,20 @@ TEST(subnetsSupportSeveralInputsAndReportErrors) {
 
 // The object transform of a subnet: the transform node's parameters and offset, applied after the contents.
 
+TEST(aMergeOfOneInputHandsItsGeometryOnWithoutACopy) {
+    Network net;
+    const NodeId line = net.addNode("line");
+    net.node(line).setFloat("count", 5.0f);
+    const NodeId merge = net.addNode("merge");
+    net.connect(line, merge, 0);
+    net.setDisplayNode(merge);
+    const GeometryHandle merged = net.cook(merge);
+    CHECK(merged.get() == net.cook(line).get());
+    const NodeId other = net.addNode("line");
+    net.connect(other, merge, 1);
+    CHECK(net.cook(merge)->pointCount() == 5u + net.cook(other)->pointCount());
+}
+
 TEST(subnetObjectTransformHasTheTransformNodesParameters) {
     SubnetRig rig;
     Node& sub = rig.net.node(rig.sub);

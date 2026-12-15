@@ -70,15 +70,14 @@ public:
 
 class TransformNode : public KernelNode {
 public:
-    TransformNode() : KernelNode("transform") {
-        declareTransformParams();
-        spec_ = parseWrangle("_nx = a * x + c * y + e; _ny = b * x + d * y + f; x = _nx; y = _ny;", {"a", "b", "c", "d", "e", "f"});
-    }
+    TransformNode() : KernelNode("transform") { declareTransformParams(); }
 
     // Degrees. The pivot stays where it is: p + t + R Sk S (v - p), then the offset.
     bool pointKernel(PointKernel& out) override {
+        static const KernelSpec spec =
+            parseWrangle("_nx = a * x + c * y + e; _ny = b * x + d * y + f; x = _nx; y = _ny;", {"a", "b", "c", "d", "e", "f"});
         const Matrix2D m = transformParamsMatrix(*this).then(offset_);
-        out.spec = spec_;
+        out.spec = spec;
         out.params = {float(m.a), float(m.b), float(m.c), float(m.d), float(m.e), float(m.f)};
         return true;
     }
@@ -105,7 +104,6 @@ public:
     }
 
 private:
-    KernelSpec spec_;
     Matrix2D offset_;
 };
 
@@ -237,6 +235,9 @@ public:
     bool inputsOptional() const override { return true; }
 
     GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>& in) override {
+        if (in.size() == 1) {
+            return in[0];   // geometry never changes once made, so one input is handed on, not copied
+        }
         std::vector<const Geometry*> parts;
         parts.reserve(in.size());
         for (const auto& g : in) parts.push_back(g.get());

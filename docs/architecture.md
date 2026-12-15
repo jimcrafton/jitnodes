@@ -121,7 +121,8 @@ usage and the file-size cost of freeze in [freezeAndBypass.md](freezeAndBypass.m
 and `subnetInput`; assets register more.
 
 **`Network`** owns the nodes in slots (`Node` + its input ids), assigns ids, checks for cycles on `connect`, keeps the
-kernel cache and thread pool, and implements cooking. One node is the *display node*, the one `cookDisplay()` cooks.
+kernel cache and thread pool, and implements cooking. A root network makes its kernel cache and pool on first use (the first
+cook, `compiler()`, `pool()`); a child network never makes its own and uses its parent's, so a subnet costs no compiler or pool. One node is the *display node*, the one `cookDisplay()` cooks.
 Besides the slots it keeps three indexes in step with every edit, so that no operation has to scan the whole graph:
 the **consumers** of each node (one entry per wired input), the **referrers** of each node name (nodes whose expressions
 mention it) and the **names** themselves. They make `markDirty`, cycle detection, the "exactly one consumer" test of
@@ -206,7 +207,8 @@ Consequences worth knowing:
 - Fusion pays off together with the JIT. With the scalar interpreter it is about 15% *slower* (see [Performance](#performance)).
 - `merge` trees: a merge that is dirty, has one consumer and is not the display node is *absorbed* into the merge
   above it, so a balanced or left-deep tree of merges costs one `Geometry::concat` (one allocation per attribute,
-  the copies run on the pool).
+  the copies run on the pool). A merge with one input hands that input's geometry on without copying it (geometry is not
+  changed once made), so a subnet whose merge holds one shape keeps one copy of it, not two.
 
 ## Parallelism, cancellation and time
 

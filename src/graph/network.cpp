@@ -38,12 +38,41 @@ std::vector<std::string> NodeRegistry::typeNames() const {
     return names;
 }
 
-Network::Network(size_t threads) {
+namespace {
+
+size_t workersFor(size_t threads) {
     const unsigned hardware = std::thread::hardware_concurrency();
-    const size_t workers = threads ? threads - 1 : (hardware > 1 ? std::min<size_t>(hardware - 1, 7) : 0);
-    pool_ = std::make_unique<ThreadPool>(workers);
+    return threads ? threads - 1 : (hardware > 1 ? std::min<size_t>(hardware - 1, 7) : 0);
+}
+
+}  // namespace
+
+Network::Network(size_t threads) : threads_(threads) {
     static std::once_flag once;
     std::call_once(once, registerBuiltinNodes);
+}
+
+KernelCompiler& Network::ownCompiler() const {
+    if (!ownCompiler_) {
+        ownCompiler_ = std::make_unique<KernelCompiler>();
+    }
+    return *ownCompiler_;
+}
+
+ThreadPool* Network::ownPool() const {
+    if (!pool_) {
+        pool_ = std::make_unique<ThreadPool>(workersFor(threads_));
+    }
+    return pool_.get();
+}
+
+void Network::setParent(Network* parent, NodeId owner) {
+    parent_ = parent;
+    owner_ = owner;
+    if (parent_ != nullptr) {
+        ownCompiler_.reset();
+        pool_.reset();
+    }
 }
 
 Network::Slot& Network::slot(NodeId id) {
@@ -1010,6 +1039,10 @@ void Network::cookNode(NodeId id) {
     Node& n = node(id);
     if (!n.dirty_ && n.hasCooked()) return;
     requireStack("the graph");
+    if (parent_ == nullptr) {
+        ownCompiler();   // made here, on the thread that starts the cook, before any worker asks for them
+        ownPool();
+    }
 
     struct CookScope {
         Network& net;
@@ -1070,7 +1103,13 @@ void Network::cancel() {
     if (root->cooking_) root->cancelRequested_ = true;
 }
 
-void Network::setThreadCount(size_t threads) { pool_ = std::make_unique<ThreadPool>(threads > 1 ? threads - 1 : 0); }
+void Network::setThreadCount(size_t threads) {
+    threads_ = threads > 1 ? threads : 1;
+    if (parent_ != nullptr) {
+        return;   // a child runs on its root's pool
+    }
+    pool_ = std::make_unique<ThreadPool>(workersFor(threads_));
+}
 
 void Network::resetProfile() {
     if (!parent_) {
