@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <set>
 #include <stdexcept>
 
+#include "jitnodes/geo/shapePaths.h"
 #include "jitnodes/geo/topology.h"
 #include "jitnodes/graph/network.h"
 
@@ -65,6 +67,118 @@ public:
         }
         if (n) geo->addShapePrimitive({0, static_cast<uint32_t>(n), true}, ctx.shapeKey());
         return geo;
+    }
+};
+
+// The closed cubic generators (rect, ellipse, polygon, star): one closed cubic path each, as the shape the cook makes.
+class ShapePathNode : public Node {
+public:
+    using Node::Node;
+
+    GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>&) override {
+        const CubicPath path = makePath();
+        auto geo = std::make_shared<Geometry>();
+        const size_t n = path.x.size();
+        geo->resizePoints(n);
+        std::copy(path.x.begin(), path.x.end(), geo->x());
+        std::copy(path.y.begin(), path.y.end(), geo->y());
+        if (n) {
+            Primitive prim;
+            prim.count = static_cast<uint32_t>(n);
+            prim.closed = true;
+            prim.kind = PrimKind::cubic;
+            geo->addShapePrimitive(prim, ctx.shapeKey());
+        }
+        return geo;
+    }
+
+    bool floatMinimum(const std::string& name, float& value) const override {
+        if (counts_.count(name) != 0) {
+            value = 3.0f;
+            return true;
+        }
+        if (sizes_.count(name) != 0) {
+            value = 0.0f;
+            return true;
+        }
+        return Node::floatMinimum(name, value);
+    }
+
+    bool floatMaximum(const std::string& name, float& value) const override {
+        if (counts_.count(name) != 0) {
+            value = 64.0f;
+            return true;
+        }
+        return Node::floatMaximum(name, value);
+    }
+
+protected:
+    virtual CubicPath makePath() const = 0;
+
+    void declare(std::initializer_list<std::pair<const char*, float>> lengths, std::initializer_list<const char*> sizes) {
+        for (const auto& [name, value] : lengths) {
+            declareFloat(name, value);
+            tagParam(name, "quantity:length");
+        }
+        sizes_.insert(sizes.begin(), sizes.end());
+        declareFloat("rotation", 0.0f);
+        tagParam("rotation", "quantity:angle");
+    }
+    void declareCount(const char* name, float value) {
+        declareFloat(name, value);
+        counts_.insert(name);
+    }
+    int count(const char* name) const { return static_cast<int>(std::lround(getFloat(name))); }
+
+private:
+    std::set<std::string> sizes_;
+    std::set<std::string> counts_;
+};
+
+class RectNode : public ShapePathNode {
+public:
+    RectNode() : ShapePathNode("rect", 0) {
+        declare({{"x", 0.0f}, {"y", 0.0f}, {"width", 100.0f}, {"height", 100.0f}, {"radius", 0.0f}}, {"radius"});
+    }
+
+protected:
+    CubicPath makePath() const override {
+        return rectPath(getFloat("x"), getFloat("y"), getFloat("width"), getFloat("height"), getFloat("radius"), getFloat("rotation"));
+    }
+};
+
+class EllipseNode : public ShapePathNode {
+public:
+    EllipseNode() : ShapePathNode("ellipse", 0) { declare({{"cx", 0.0f}, {"cy", 0.0f}, {"rx", 50.0f}, {"ry", 50.0f}}, {"rx", "ry"}); }
+
+protected:
+    CubicPath makePath() const override { return ellipsePath(getFloat("cx"), getFloat("cy"), getFloat("rx"), getFloat("ry"), getFloat("rotation")); }
+};
+
+class PolygonNode : public ShapePathNode {
+public:
+    PolygonNode() : ShapePathNode("polygon", 0) {
+        declare({{"cx", 0.0f}, {"cy", 0.0f}, {"radius", 50.0f}, {"cornerRadius", 0.0f}}, {"radius", "cornerRadius"});
+        declareCount("sides", 6.0f);
+    }
+
+protected:
+    CubicPath makePath() const override {
+        return polygonPath(getFloat("cx"), getFloat("cy"), getFloat("radius"), count("sides"), getFloat("rotation"), getFloat("cornerRadius"));
+    }
+};
+
+class StarNode : public ShapePathNode {
+public:
+    StarNode() : ShapePathNode("star", 0) {
+        declare({{"cx", 0.0f}, {"cy", 0.0f}, {"outer", 50.0f}, {"inner", 25.0f}, {"cornerRadius", 0.0f}}, {"outer", "inner", "cornerRadius"});
+        declareCount("points", 5.0f);
+    }
+
+protected:
+    CubicPath makePath() const override {
+        return starPath(getFloat("cx"), getFloat("cy"), getFloat("outer"), getFloat("inner"), count("points"), getFloat("rotation"),
+                        getFloat("cornerRadius"));
     }
 };
 
@@ -242,6 +356,10 @@ void add(const char* typeName) {
 
 void registerTopologyNodes() {
     add<CircleNode>("circle");
+    add<RectNode>("rect");
+    add<EllipseNode>("ellipse");
+    add<PolygonNode>("polygon");
+    add<StarNode>("star");
     add<ResampleNode>("resample");
     add<SubdivideNode>("subdivide");
     add<FlattenNode>("flatten");

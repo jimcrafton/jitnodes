@@ -113,7 +113,7 @@ usage and the file-size cost of freeze in [freezeAndBypass.md](freezeAndBypass.m
   absorbed either. The geometry is saved inline in the file (`"frozen"`), so a large one makes a large file; `fileCache` is the way to put such data in a file.
   `setFrozenGeometry(nullptr)` unfreezes.
 
-**`NodeRegistry`** maps type names to creators. The built-in types are `line`, `circle`, `transform`, `wrangle`,
+**`NodeRegistry`** maps type names to creators. The built-in types are `line`, `circle`, the closed cubic shapes `rect`, `ellipse`, `polygon` and `star` (design.md, "Topology nodes"), `transform`, `wrangle`,
 `merge`, `attribCreate`, `null`, `resample`, `subdivide`, `flatten`, `copyToPoints`, `blast`, `mirror` (reflections and n-fold copies, `symmetry()` in `src/geo/topology.cpp`), `attribString` and `groupByString` ([strings.md](strings.md)), the point and image nodes
 `generate`, `scatter`, `noise`, `warp`, `colorRamp`, `relax`, `attribBlur`, `wave`, `oscillator`, `pathMotion` and `strokeClean` ([strokes.md](strokes.md)), `remap` ([ramps.md](ramps.md)), `attractor`, `flow`, `voronoi`, `lloyd`, `particles`, `gasField`, `boids`, `springs`, `grow`, `streamlines`, `fluid`, `colonize`, `reactionDiffusion`, `lsystem`, `curveSample`, `ribbon`, `trail`, the curve and layout nodes `smooth`, `offset`, `sort`, `join`, `bevel`, `polar`, `twist`, `peak`, `lattice` and `switch` ([shapes.md](shapes.md)) and `render` (see
 [fx.md](fx.md); sources in `src/graph/generateNodes.cpp`, `fxNodes.cpp`, `patternNodes.cpp` and `particleNodes.cpp`, the splat renderer in `src/geo/raster.cpp`), `subnet0` ... `subnet4`,

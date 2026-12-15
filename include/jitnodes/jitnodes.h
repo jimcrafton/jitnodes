@@ -18,6 +18,7 @@
 #include "jitnodes/geo/outlineFit.h"
 #include "jitnodes/geo/pathMotion.h"
 #include "jitnodes/geo/raster.h"
+#include "jitnodes/geo/shapePaths.h"
 #include "jitnodes/geo/svgExport.h"
 #include "jitnodes/geo/topology.h"
 #include "jitnodes/geo/trajectoryFit.h"

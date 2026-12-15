@@ -1448,6 +1448,122 @@ TEST(transformOffsetIsAppliedAfterTheValuesAndKeptEverywhere) {
     CHECK(plain.node(bare).hasSameStateAs(plain.node(bare)));
 }
 
+namespace {
+
+struct PathBox {
+    float minX = 1e30f, minY = 1e30f, maxX = -1e30f, maxY = -1e30f;
+};
+
+// The box of a path's anchors (every third point).
+PathBox anchorBox(const CubicPath& path) {
+    PathBox b;
+    for (size_t i = 0; i < path.x.size(); i += 3) {
+        b.minX = std::min(b.minX, path.x[i]);
+        b.minY = std::min(b.minY, path.y[i]);
+        b.maxX = std::max(b.maxX, path.x[i]);
+        b.maxY = std::max(b.maxY, path.y[i]);
+    }
+    return b;
+}
+
+bool near(double a, double b, double tolerance = 1e-3) { return std::abs(a - b) <= tolerance; }
+
+// The cubic point at t of segment s of a closed path.
+std::pair<double, double> cubicAt(const CubicPath& path, size_t s, double t) {
+    const size_t n = path.x.size();
+    const size_t k = s * 3;
+    const double u = 1.0 - t;
+    const double w[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+    double x = 0.0, y = 0.0;
+    for (size_t j = 0; j < 4; ++j) {
+        x += w[j] * path.x[(k + j) % n];
+        y += w[j] * path.y[(k + j) % n];
+    }
+    return {x, y};
+}
+
+}  // namespace
+
+TEST(rectPathIsFourStraightSidesOrRoundedCornersClampedToHalfTheShorterSide) {
+    const CubicPath plain = rectPath(10, 20, 100, 50, 0, 0);
+    CHECK(plain.x.size() == 12);
+    CHECK(near(plain.x[0], 10) && near(plain.y[0], 20) && near(plain.x[3], 110) && near(plain.y[6], 70));
+    const CubicPath flipped = rectPath(110, 70, -100, -50, 0, 0);
+    CHECK(near(flipped.x[0], 10) && near(flipped.y[0], 20));
+
+    const CubicPath round = rectPath(10, 20, 100, 50, 10, 0);
+    CHECK(round.x.size() == 24);   // four arcs and four sides
+    const auto mid = cubicAt(round, 0, 0.5);   // the top-left arc's middle is radius from its centre (20, 30)
+    CHECK(near(std::hypot(mid.first - 20, mid.second - 30), 10, 0.01));
+
+    const CubicPath clamped = rectPath(0, 0, 100, 50, 1000, 0);
+    const PathBox box = anchorBox(clamped);
+    CHECK(near(box.minX, 0) && near(box.maxX, 100) && near(box.minY, 0) && near(box.maxY, 50));
+    CHECK(clamped.x.size() == 18);   // the short sides are used up: four arcs and the two long sides
+    CHECK(rectPath(0, 0, 50, 50, 25, 0).x.size() == 12);   // a square rounded by half its side is four arcs
+
+    const CubicPath turned = rectPath(0, 0, 100, 50, 0, 90);
+    const PathBox t = anchorBox(turned);
+    CHECK(near(t.minX, 25) && near(t.maxX, 75) && near(t.minY, -25) && near(t.maxY, 75));
+}
+
+TEST(ellipsePathIsFourCubicArcsOnTheEllipse) {
+    const CubicPath e = ellipsePath(5, 5, 40, 20, 0);
+    CHECK(e.x.size() == 12);
+    for (size_t s = 0; s < 4; ++s) {
+        for (double t : {0.25, 0.5, 0.75}) {
+            const auto p = cubicAt(e, s, t);
+            const double dx = (p.first - 5) / 40, dy = (p.second - 5) / 20;
+            CHECK(near(dx * dx + dy * dy, 1.0, 0.002));
+        }
+    }
+    const CubicPath turned = ellipsePath(0, 0, 40, 20, 90);
+    CHECK(near(turned.x[0], 0) && near(turned.y[0], 40));
+}
+
+TEST(polygonAndStarPathsPutTheirCornersOnTheirCircles) {
+    const CubicPath hex = polygonPath(0, 0, 50, 6, 0, 0);
+    CHECK(hex.x.size() == 18);
+    CHECK(near(hex.x[0], 0) && near(hex.y[0], -50));   // the first corner straight up
+    for (size_t i = 0; i < hex.x.size(); i += 3) {
+        CHECK(near(std::hypot(hex.x[i], hex.y[i]), 50));
+    }
+    CHECK(polygonPath(0, 0, 50, 1, 0, 0).x.size() == 9);    // clamped to 3 sides
+    CHECK(polygonPath(0, 0, 50, 500, 0, 0).x.size() == 64 * 3);
+    CHECK(polygonPath(0, 0, 50, 6, 0, 5).x.size() == 36);
+
+    const CubicPath star = starPath(0, 0, 50, 20, 5, 0, 0);
+    CHECK(star.x.size() == 30);
+    for (size_t i = 0; i < star.x.size(); i += 3) {
+        CHECK(near(std::hypot(star.x[i], star.y[i]), (i / 3) % 2 == 0 ? 50 : 20));
+    }
+    const CubicPath rounded = starPath(0, 0, 50, 20, 5, 0, 4);
+    CHECK(rounded.x.size() == 60);   // inner (concave) corners are rounded too
+}
+
+TEST(shapeGeneratorNodesCookOneClosedCubicAndSayTheirLimits) {
+    Network net;
+    for (const char* type : {"rect", "ellipse", "polygon", "star"}) {
+        const NodeId id = net.addNode(type);
+        auto geo = net.cook(id);
+        CHECK(geo->primitives().size() == 1);
+        const Primitive& prim = geo->primitives()[0];
+        CHECK(prim.closed && prim.kind == PrimKind::cubic && cubicSegments(prim) > 0);
+        CHECK(geo->shapes().size() == 1);
+        CHECK(net.node(id).hasParamTag("rotation", "quantity:angle"));
+    }
+    const NodeId rect = net.addNode("rect");
+    CHECK(net.node(rect).hasParamTag("width", "quantity:length") && net.node(rect).hasParamTag("radius", "quantity:length"));
+    float value = -1.0f;
+    CHECK(net.node(rect).floatMinimum("radius", value) && value == 0.0f);
+    const NodeId star = net.addNode("star");
+    CHECK(net.node(star).floatMinimum("points", value) && value == 3.0f);
+    CHECK(net.node(star).floatMaximum("points", value) && value == 64.0f);
+    CHECK(!net.node(star).floatMinimum("cx", value));
+    net.node(star).setFloat("points", 7.0f);
+    CHECK(net.cook(star)->pointCount() == 42);
+}
+
 TEST(referencedNodesNameWhatExpressionsRead) {
     Network net;
     const NodeId line = net.addNode("line", "line1");

@@ -43,6 +43,7 @@ add_library(jitnodes STATIC
   src/geo/nibBrush.cpp
   src/geo/brushEnvelope.cpp
   src/geo/outlineFit.cpp
+  src/geo/shapePaths.cpp
   src/geo/svgExport.cpp
   src/geo/raster.cpp
   src/geo/floatImage.cpp

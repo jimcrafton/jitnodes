@@ -578,6 +578,16 @@ Topology nodes are ordinary (non-fused) nodes in `graph/topologyNodes.cpp`; the 
 points and a blend factor) and built by `gatherPoints`, which interpolates float attributes and takes the nearer
 point's value for ints (ties take the later point); primitive attributes are carried with `transferPrimAttribs`.
 - `circle`: closed polygon generator (count, radius, center).
+- `rect`, `ellipse`, `polygon`, `star`: generators of one closed cubic path each (`PrimKind::cubic`), built by the free functions in
+  `geo/shapePaths.h` (`rectPath`, `ellipsePath`, `polygonPath`, `starPath`, `roundedPolygonPath`), which run clockwise on a y-down page.
+  - `rect`: `x`, `y` (top-left), `width`, `height`, `radius` (corner radius), `rotation` (degrees, about the centre).
+  - `ellipse`: `cx`, `cy`, `rx`, `ry`, `rotation`; four cubic arcs (k = 0.5523).
+  - `polygon`: `cx`, `cy`, `radius`, `sides` (3..64), `rotation`, `cornerRadius`; the first corner straight up.
+  - `star`: `cx`, `cy`, `outer`, `inner`, `points` (3..64), `rotation`, `cornerRadius`; tips on `outer`, the corners between on `inner`.
+  - Lengths are tagged `quantity:length`, `rotation` `quantity:angle`; sides and points say 3..64 and radii 0 through `floatMinimum` /
+    `floatMaximum`. A corner radius is clamped so a rounding takes at most half of each side next to it; a corner with radius 0 is one
+    anchor and a rounded one two (an arc of one cubic), and straight runs shorter than 1e-6 are left out, so the point count changes with
+    the radius.
 - `resample`: per primitive, by `count` or by `spacing` (> 0 wins). Open curves keep both endpoints; closed curves
   keep the first point and do not repeat it. Points not owned by a primitive are dropped.
 - `subdivide`: Chaikin corner cutting, `iterations` 0..10. Open curves keep their endpoints; closed curves double
