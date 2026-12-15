@@ -54,7 +54,7 @@ std::vector<std::vector<uint32_t>> piecesByAttribute(const Geometry& in, const s
 // result, with subnetInput 1 the original input), and `parent.iteration` / `parent.numIterations` tell the iteration apart.
 class ForeachNode : public SubnetNode {
 public:
-    ForeachNode() : SubnetNode("foreach", 1) {
+    ForeachNode() : SubnetNode("foreach", 1, false) {
         declareString("mode", "primitives");
         declareString("pieceAttrib", "");
         declareFloat("count", 3.0f);
@@ -196,7 +196,7 @@ private:
 // the input. `parent.step` and `parent.dt` are available inside, and `time` there is the time of the step.
 class SolverNode : public SubnetNode {
 public:
-    SolverNode() : SubnetNode("solver", 1) {
+    SolverNode() : SubnetNode("solver", 1, false) {
         declareFloat("startTime", 0.0f);
         declareFloat("stepsPerSecond", 24.0f);
         declareFloat("step", 0.0f);

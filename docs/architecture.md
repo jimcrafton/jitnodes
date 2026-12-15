@@ -156,6 +156,7 @@ after its values, so what it does to a point is `offset x values` (`core/matrix2
 values' matrix, `decomposeTransform` finds the values of a matrix for a given pivot). The offset is never keyed, has no
 expression and is kept at float precision; it is saved as `offsetA` ... `offsetF` only when it is not the identity, so a
 file without it reads as the identity. An editor uses it to zero the values a person sees while the result stays put.
+A subnet's object transform has the same offset (see [Subnets and assets](#subnets-and-assets)).
 
 ## Executing a graph (cooking)
 
@@ -291,6 +292,26 @@ shares the owner's kernel cache and thread pool (identical kernels in different 
 its time and fps. Promoted parameters are spare parameters of the subnet node, read inside as `parent.<name>`.
 Editing inside a child dirties only the owning subnet node, and `Network::setPropagateToParent` is switched off
 while a subnet updates its own child during a cook, so no worker thread touches the outer network.
+
+**The object transform.** A subnet is an object container (Houdini's model: the container carries its own transform).
+It has the `transform` node's parameters as its own: `tx ty rot sx sy skew px py` (`transformParamNames()`), with the
+same defaults, parameter tags and order of operations (`declareTransformParams`, `transformParamsMatrix`: one
+implementation for both), and a transform **offset** as the `transform` node has. `SubnetNode::cook` cooks the child,
+then applies `objectMatrix()` (the values' matrix, then the offset) to the result's points; at the identity it hands the
+child's result on untouched, and a change to the transform does not cook the child again. The parameters are ordinary
+floats: keyable, driven by expressions, copied, snapshotted and compared like any other, and read inside as
+`parent.tx`. `Node::hasObjectTransform()` says which nodes have one: `subnet0` ... `subnet4` and asset instances do,
+loop subnets (`foreach`, `solver`: `SubnetNode(type, inputs, false)`) and every other node do not, and then show no such
+parameters, keep no offset (`setTransformOffset` throws) and save none.
+
+A file keeps the transform parameters only where they are not at their default or are animated, and the offset only
+when it is not the identity (`offsetA` ... `offsetF`), so a file written before subnets had a transform reads the same
+and an untransformed subnet writes the same file as before. The names are reserved: `addSpareFloat` refuses the name of
+a declared parameter, an asset definition refuses them (`validate`, `renameParam`). A file or clip from before, whose
+subnet promoted a parameter with one of these names, is read with that parameter renamed to `<name>_1` (the first free
+name), `parent.<name>` inside rewritten to follow it (`rewriteParentReferences`), and a message in `loadWarnings()`.
+Expressions outside the subnet that read `<subnet>.<name>` are not rewritten. `updateAssetInstances` carries an
+instance's transform values and offset to the rebuilt instance.
 
 An **asset** is a subnet saved as a reusable node type: `saveAsset` writes a definition (`format: "jitnodes-asset"`,
 type name, input count, `promote` defaults, the child graph, an `assetVersion`), `registerAsset` adds it to the

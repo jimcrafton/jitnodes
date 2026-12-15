@@ -15,6 +15,45 @@ namespace {
 std::atomic<uint64_t> revisionCounter{0};
 }
 
+const std::vector<std::string>& transformParamNames() {
+    static const std::vector<std::string> names = {"tx", "ty", "rot", "sx", "sy", "skew", "px", "py"};
+    return names;
+}
+
+bool isTransformParam(const std::string& name) {
+    const std::vector<std::string>& names = transformParamNames();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+float transformParamDefault(const std::string& name) { return name == "sx" || name == "sy" ? 1.0f : 0.0f; }
+
+Matrix2D transformParamsMatrix(const Node& node) {
+    TransformValues v;
+    v.tx = node.getFloat("tx");
+    v.ty = node.getFloat("ty");
+    v.rot = node.getFloat("rot");
+    v.sx = node.getFloat("sx");
+    v.sy = node.getFloat("sy");
+    v.skew = node.getFloat("skew");
+    v.px = node.getFloat("px");
+    v.py = node.getFloat("py");
+    return transformValuesMatrix(v);
+}
+
+void Node::declareTransformParams() {
+    for (const std::string& name : transformParamNames()) {
+        declareFloat(name, transformParamDefault(name));
+    }
+    tagParam("sx", "unit:0.01");
+    tagParam("sy", "unit:0.01");
+    for (const char* length : {"tx", "ty", "px", "py"}) {
+        tagParam(length, "quantity:length");
+    }
+    for (const char* angle : {"rot", "skew"}) {
+        tagParam(angle, "quantity:angle");
+    }
+}
+
 Node::Node(std::string typeName, int inputCount) : revision_(++revisionCounter), typeName_(std::move(typeName)), inputCount_(inputCount) {}
 
 Node::~Node() = default;
@@ -55,6 +94,9 @@ void Node::declareFloat(const std::string& name, float defaultValue) {
 }
 
 void Node::addSpareFloat(const std::string& name, float defaultValue) {
+    if ((hasFloat(name) && !isSpare(name)) || hasString(name)) {
+        throw std::runtime_error("parameter '" + name + "' already exists on " + typeName_);
+    }
     declareFloat(name, defaultValue);
     spare_.insert(name);
     touch();

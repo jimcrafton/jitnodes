@@ -7,6 +7,7 @@
 
 #include "jitnodes/graph/network.h"
 #include "jitnodes/jit/exprParser.h"
+#include "nodeUtil.h"
 
 namespace jitnodes {
 
@@ -70,37 +71,13 @@ public:
 class TransformNode : public KernelNode {
 public:
     TransformNode() : KernelNode("transform") {
-        declareFloat("sx", 1.0f);
-        declareFloat("sy", 1.0f);
-        tagParam("sx", "unit:0.01");
-        tagParam("sy", "unit:0.01");
-        declareFloat("tx", 0.0f);
-        declareFloat("ty", 0.0f);
-        declareFloat("rot", 0.0f);
-        declareFloat("skew", 0.0f);
-        declareFloat("px", 0.0f);
-        declareFloat("py", 0.0f);
-        for (const char* length : {"tx", "ty", "px", "py"}) {
-            tagParam(length, "quantity:length");
-        }
-        for (const char* angle : {"rot", "skew"}) {
-            tagParam(angle, "quantity:angle");
-        }
+        declareTransformParams();
         spec_ = parseWrangle("_nx = a * x + c * y + e; _ny = b * x + d * y + f; x = _nx; y = _ny;", {"a", "b", "c", "d", "e", "f"});
     }
 
     // Degrees. The pivot stays where it is: p + t + R Sk S (v - p), then the offset.
     bool pointKernel(PointKernel& out) override {
-        TransformValues v;
-        v.tx = getFloat("tx");
-        v.ty = getFloat("ty");
-        v.rot = getFloat("rot");
-        v.sx = getFloat("sx");
-        v.sy = getFloat("sy");
-        v.skew = getFloat("skew");
-        v.px = getFloat("px");
-        v.py = getFloat("py");
-        const Matrix2D m = transformValuesMatrix(v).then(offset_);
+        const Matrix2D m = transformParamsMatrix(*this).then(offset_);
         out.spec = spec_;
         out.params = {float(m.a), float(m.b), float(m.c), float(m.d), float(m.e), float(m.f)};
         return true;
@@ -108,10 +85,8 @@ public:
 
     bool hasTransformOffset() const override { return true; }
     Matrix2D transformOffset() const override { return offset_; }
-    // Kept at float precision, as parameters are, so a file (9 digits) gives back exactly what was saved.
     void setTransformOffset(const Matrix2D& offset) override {
-        const auto single = [](double value) { return double(float(value)); };
-        const Matrix2D kept{single(offset.a), single(offset.b), single(offset.c), single(offset.d), single(offset.e), single(offset.f)};
+        const Matrix2D kept = floatPrecision(offset);
         if (kept == offset_) {
             return;
         }
@@ -121,27 +96,12 @@ public:
 
     void save(NodeWriter& out) const override {
         Node::save(out);
-        if (offset_ == Matrix2D()) {
-            return;
-        }
-        out.number("offsetA", offset_.a);
-        out.number("offsetB", offset_.b);
-        out.number("offsetC", offset_.c);
-        out.number("offsetD", offset_.d);
-        out.number("offsetE", offset_.e);
-        out.number("offsetF", offset_.f);
+        saveTransformOffset(out, offset_);
     }
 
     void load(NodeReader& in) override {
         Node::load(in);
-        Matrix2D offset;
-        in.number("offsetA", offset.a);
-        in.number("offsetB", offset.b);
-        in.number("offsetC", offset.c);
-        in.number("offsetD", offset.d);
-        in.number("offsetE", offset.e);
-        in.number("offsetF", offset.f);
-        setTransformOffset(offset);
+        setTransformOffset(loadTransformOffset(in));
     }
 
 private:

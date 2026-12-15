@@ -110,6 +110,14 @@ public:
     virtual bool geometry(const std::string& name, GeometryHandle& value) const = 0;
 };
 
+// The parameters of a `transform` node, which an object container (Node::hasObjectTransform) has too: tx ty rot sx sy skew px py.
+const std::vector<std::string>& transformParamNames();
+bool isTransformParam(const std::string& name);
+// What such a parameter starts at: 1 for sx and sy, else 0.
+float transformParamDefault(const std::string& name);
+// The matrix of a node's transform parameters at the time of its latest evaluation (TransformValues, transformValuesMatrix), before any offset.
+Matrix2D transformParamsMatrix(const Node& node);
+
 // @scriptable holder=shared
 class Node {
 public:
@@ -136,7 +144,8 @@ public:
     bool hasFloat(const std::string& name) const { return floats_.count(name) != 0; }
 
     // Spare parameters are added at run time (promoted subnet parameters, user parameters). They behave
-    // like declared ones and are saved with the node.
+    // like declared ones and are saved with the node. Adding one that exists keeps it as spare with `defaultValue`; throws
+    // std::runtime_error for the name of a declared parameter (an object transform's tx, ...) or of a string parameter.
     void addSpareFloat(const std::string& name, float defaultValue);
     // Drops a spare parameter with its expression and keyframes; false when there is no such spare parameter.
     bool removeSpareFloat(const std::string& name);
@@ -361,7 +370,13 @@ public:
     virtual Matrix2D transformOffset() const { return Matrix2D(); }
     virtual void setTransformOffset(const Matrix2D& offset);
 
+    // An object container (a subnet, an asset instance) carries the `transform` node's parameters (transformParamNames) and offset as its own and
+    // applies them to its result. Loop subnets (foreach, solver) and every other node type have none.
+    virtual bool hasObjectTransform() const { return false; }
+
 protected:
+    // Declares the `transform` node's parameters (transformParamNames) with its defaults and tags.
+    void declareTransformParams();
     // For overrides of save and load: a change to the state they write, so a snapshot writes the node out again. It does not dirty the cook.
     void savedStateChanged() { touch(); }
     // The same for a change to that state which also changes what the node cooks: it is marked dirty, as a parameter change does.

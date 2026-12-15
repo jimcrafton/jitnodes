@@ -27,6 +27,11 @@ std::string saveNetwork(const Network& net, bool includeTime = true, bool compac
 // already have been registered).
 void loadNetwork(Network& net, const std::string& text);
 
+// What the latest load (loadNetwork, loadNetworkValue) or pasteNodes on this thread had to change to read what it was given, one message each:
+// a promoted parameter whose name the node type now declares itself (an object transform's `tx` on a subnet) is read as `<name>_1` (the first
+// free one), and `parent.<name>` inside follows it. Expressions outside the subnet that read `<subnet>.<name>` are not rewritten.
+const std::vector<std::string>& loadWarnings();
+
 void saveNetworkToFile(const Network& net, const std::string& path);
 void loadNetworkFromFile(Network& net, const std::string& path);
 

@@ -365,6 +365,9 @@ std::string AssetDefinition::validate() const {
         if (!seen.insert(p.name).second) {
             return "parameter '" + p.name + "' appears twice";
         }
+        if (isTransformParam(p.name)) {
+            return "parameter '" + p.name + "' is reserved: an asset instance has the object transform's " + p.name;
+        }
         if (p.ramp) {
             const std::string problem = Ramp::check(p.defaultRamp);
             if (!problem.empty()) {
@@ -450,6 +453,9 @@ size_t AssetDefinition::renameParam(const std::string& from, const std::string& 
     if (std::any_of(params.begin(), params.end(), [&](const AssetParam& p) { return p.name == to; })) {
         throw std::runtime_error("parameter '" + to + "' already exists");
     }
+    if (isTransformParam(to)) {
+        throw std::runtime_error("parameter '" + to + "' is reserved for the object transform");
+    }
     // Only the parameter names matter to the rewrite, so a subnet with the most inputs stands in for the asset.
     Network scratch(1);
     const NodeId subnet = scratch.addNode("subnet4", "scratch");
@@ -485,14 +491,23 @@ size_t renameSpareParameter(Network& net, NodeId subnet, const std::string& from
     if (n.hasFloat(to) || n.hasString(to)) {
         throw std::runtime_error("parameter '" + to + "' already exists on '" + n.name() + "'");
     }
+    if (ramp) {
+        n.renameSpareRamp(from, to);
+    } else {
+        n.renameSpareFloat(from, to);
+    }
+    return rewriteParentReferences(*child, from, to, ramp);
+}
+
+size_t rewriteParentReferences(Network& child, const std::string& from, const std::string& to, bool ramp) {
     struct Edit {
         NodeId node;
         std::string param;
         std::string text;
     };
     std::vector<Edit> edits;
-    for (NodeId id : child->nodeIds()) {
-        const Node& c = child->node(id);
+    for (NodeId id : child.nodeIds()) {
+        const Node& c = child.node(id);
         for (const std::string& param : c.floatNames()) {
             const std::string& expression = c.expression(param);
             if (expression.empty()) {
@@ -506,23 +521,20 @@ size_t renameSpareParameter(Network& net, NodeId subnet, const std::string& from
     }
     std::vector<Edit> rampEdits;
     if (ramp) {
-        for (NodeId id : child->nodeIds()) {
-            const Node& c = child->node(id);
+        for (NodeId id : child.nodeIds()) {
+            const Node& c = child.node(id);
             for (const std::string& param : c.rampNames()) {
                 if (Ramp::parentReference(c.getString(param)) == from) {
                     rampEdits.push_back({id, param, "parent." + to});
                 }
             }
         }
-        n.renameSpareRamp(from, to);
-    } else {
-        n.renameSpareFloat(from, to);
     }
     for (const Edit& e : edits) {
-        child->node(e.node).setExpression(e.param, e.text);
+        child.node(e.node).setExpression(e.param, e.text);
     }
     for (const Edit& e : rampEdits) {
-        child->node(e.node).setString(e.param, e.text);
+        child.node(e.node).setString(e.param, e.text);
     }
     return edits.size() + rampEdits.size();
 }

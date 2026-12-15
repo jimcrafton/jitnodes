@@ -7,10 +7,43 @@
 #include <functional>
 #include <vector>
 
+#include "jitnodes/core/matrix2d.h"
 #include "jitnodes/core/threadPool.h"
+#include "jitnodes/graph/node.h"
 #include "jitnodes/graph/simulationCache.h"
 
 namespace jitnodes {
+
+// A transform offset (Node::setTransformOffset) is kept at float precision, as parameters are, so a file (9 digits) gives back exactly what was saved.
+inline Matrix2D floatPrecision(const Matrix2D& m) {
+    const auto single = [](double value) { return double(float(value)); };
+    return {single(m.a), single(m.b), single(m.c), single(m.d), single(m.e), single(m.f)};
+}
+
+// The offset as the fields offsetA ... offsetF, written only when it is not the identity.
+inline void saveTransformOffset(NodeWriter& out, const Matrix2D& offset) {
+    if (offset == Matrix2D()) {
+        return;
+    }
+    out.number("offsetA", offset.a);
+    out.number("offsetB", offset.b);
+    out.number("offsetC", offset.c);
+    out.number("offsetD", offset.d);
+    out.number("offsetE", offset.e);
+    out.number("offsetF", offset.f);
+}
+
+// Absent fields read as the identity's.
+inline Matrix2D loadTransformOffset(const NodeReader& in) {
+    Matrix2D offset;
+    in.number("offsetA", offset.a);
+    in.number("offsetB", offset.b);
+    in.number("offsetC", offset.c);
+    in.number("offsetD", offset.d);
+    in.number("offsetE", offset.e);
+    in.number("offsetF", offset.f);
+    return offset;
+}
 
 // Counter-based random numbers: every value is a pure function of (seed, index, stream), so results do not depend on the thread count.
 inline uint32_t hash32(uint32_t seed, uint32_t index, uint32_t stream) {

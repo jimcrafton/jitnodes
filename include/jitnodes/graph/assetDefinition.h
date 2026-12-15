@@ -94,4 +94,8 @@ struct AssetDefinition {
 // Returns the number of expressions rewritten.
 size_t renameSpareParameter(Network& net, NodeId subnet, const std::string& from, const std::string& to);
 
+// The rewriting part of renameSpareParameter, for a parameter already renamed: `parent.<from>` becomes `parent.<to>` in the expressions of the
+// nodes of `child` (a subnet's contents), and with `ramp` so do ramps that follow `parent.<from>`. Returns the number of parameters rewritten.
+size_t rewriteParentReferences(Network& child, const std::string& from, const std::string& to, bool ramp);
+
 }  // namespace jitnodes

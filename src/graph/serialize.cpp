@@ -271,6 +271,11 @@ void writeStandardBody(json5::builder& b, const Node& n) {
     b.push_object();
     for (const std::string& name : n.floatNames()) {
         if (fresh != nullptr && fresh->hasFloat(name) && fresh->baseFloat(name) == n.baseFloat(name) && n.expression(name).empty() && n.keyframes(name).empty()) continue;
+        // An object transform at the identity is left out, so files of containers stay as they were before they had one.
+        if (n.hasObjectTransform() && isTransformParam(name) && n.baseFloat(name) == transformParamDefault(name) && n.expression(name).empty() &&
+            n.keyframes(name).empty()) {
+            continue;
+        }
         b[name] = floatValue(n.baseFloat(name));
     }
     b["floats"] = b.pop();
@@ -502,8 +507,48 @@ GeometryHandle readGeometry(const json5::value& v, const std::string& what) {
     return g;
 }
 
-// Applies the standard fields of a saved node to n. Existing nodes keep their spare parameters.
-void readStandardBody(Node& n, const json5::value& nv, bool declareSpare) {
+thread_local std::vector<std::string> lastWarnings;
+
+// A spare parameter in the file whose name the node type now declares itself (an object transform's tx on a subnet) gets a free name:
+// `<name>_1`, `<name>_2`, ... Returns saved name -> name used.
+std::map<std::string, std::string> renameClashingSpares(const Node& n, const json5::value& nv) {
+    std::set<std::string> inFile;
+    for (const char* list : {"spare", "spareRamps"}) {
+        json5::value names;
+        if (!member(nv, list, names)) {
+            continue;
+        }
+        for (const json5::value& s : json5::array_view(names)) {
+            if (s.is_string()) {
+                inFile.insert(s.get_c_str());
+            }
+        }
+    }
+    std::map<std::string, std::string> renames;
+    for (const std::string& name : inFile) {
+        const bool declared = (n.hasFloat(name) && !n.isSpare(name)) || (n.hasString(name) && !n.isSpareRamp(name));
+        if (!declared) {
+            continue;
+        }
+        for (int k = 1;; ++k) {
+            const std::string candidate = name + "_" + std::to_string(k);
+            if (!n.hasFloat(candidate) && !n.hasString(candidate) && inFile.count(candidate) == 0) {
+                renames[name] = candidate;
+                break;
+            }
+        }
+    }
+    return renames;
+}
+
+// Applies the standard fields of a saved node to n. Existing nodes keep their spare parameters. A spare parameter whose name clashes with
+// a declared one is read under another name (renameClashingSpares), which goes into `renames`.
+void readStandardBody(Node& n, const json5::value& nv, bool declareSpare, std::map<std::string, std::string>& renames) {
+    renames = declareSpare ? renameClashingSpares(n, nv) : std::map<std::string, std::string>();
+    const auto keyOf = [&renames](std::string_view key) {
+        const auto found = renames.find(std::string(key));
+        return found != renames.end() ? found->second : std::string(key);
+    };
     {
         // A file from before uids keeps the one the node was just given.
         json5::value uid;
@@ -533,28 +578,28 @@ void readStandardBody(Node& n, const json5::value& nv, bool declareSpare) {
         if (declareSpare && member(nv, "spare", spare)) {
             const json5::array_view names(spare);
             if (!names.is_valid()) fail("spare must be an array of names");
-            for (const json5::value& s : names) n.addSpareFloat(requireString(s, "spare parameter name"), 0.0f);
+            for (const json5::value& s : names) n.addSpareFloat(keyOf(requireString(s, "spare parameter name")), 0.0f);
         }
         json5::value spareRamps;
         if (declareSpare && member(nv, "spareRamps", spareRamps)) {
             const json5::array_view names(spareRamps);
             if (!names.is_valid()) fail("spareRamps must be an array of names");
-            for (const json5::value& s : names) n.addSpareRamp(requireString(s, "spare ramp name"), Ramp().toText());
+            for (const json5::value& s : names) n.addSpareRamp(keyOf(requireString(s, "spare ramp name")), Ramp().toText());
         }
-        for (auto [key, value] : json5::object_view(nv["floats"])) n.setFloat(key, static_cast<float>(requireNumber(value, std::string("floats.") + key)));
+        for (auto [key, value] : json5::object_view(nv["floats"])) n.setFloat(keyOf(key), static_cast<float>(requireNumber(value, std::string("floats.") + key)));
         // Absent means none, like tags, so a restored snapshot drops parameter tags added since.
         for (const std::string& name : n.floatNames()) n.setParamTags(name, {});
         for (auto [key, value] : json5::object_view(nv["ptags"])) {
-            if (!n.hasFloat(std::string(key))) fail(std::string("ptags names an unknown parameter '") + std::string(key) + "'");
+            if (!n.hasFloat(keyOf(key))) fail(std::string("ptags names an unknown parameter '") + std::string(key) + "'");
             std::vector<std::string> added;
             const json5::array_view items(value);
             if (!items.is_valid()) fail(std::string("ptags.") + std::string(key) + " must be an array of strings");
             for (const json5::value& item : items) added.push_back(requireString(item, "parameter tag"));
-            n.setParamTags(std::string(key), std::move(added));
+            n.setParamTags(keyOf(key), std::move(added));
         }
-        for (auto [key, value] : json5::object_view(nv["strings"])) n.setString(key, requireString(value, std::string("strings.") + key));
+        for (auto [key, value] : json5::object_view(nv["strings"])) n.setString(keyOf(key), requireString(value, std::string("strings.") + key));
         for (auto [key, value] : json5::object_view(nv["geometries"])) n.setGeometryParam(key, readGeometry(value, std::string("geometries.") + key));
-        for (auto [key, value] : json5::object_view(nv["expressions"])) n.setExpression(key, requireString(value, std::string("expressions.") + key));
+        for (auto [key, value] : json5::object_view(nv["expressions"])) n.setExpression(keyOf(key), requireString(value, std::string("expressions.") + key));
         for (auto [key, value] : json5::object_view(nv["keyframes"])) {
             std::vector<Keyframe> keys;
             const json5::array_view arr(value);
@@ -577,7 +622,7 @@ void readStandardBody(Node& n, const json5::value& nv, bool declareSpare) {
                 }
                 keys.push_back(k);
             }
-            n.setKeyframes(key, std::move(keys));
+            n.setKeyframes(keyOf(key), std::move(keys));
         }
     }
 }
@@ -586,7 +631,8 @@ class JsonNodeReader : public NodeReader {
 public:
     JsonNodeReader(const json5::value& nv, bool declareSpare) : nv_(nv), declareSpare_(declareSpare) { hasExtra_ = member(nv, "extra", extra_); }
 
-    void standard(Node& node) override { readStandardBody(node, nv_, declareSpare_); }
+    void standard(Node& node) override { readStandardBody(node, nv_, declareSpare_, renames_); }
+    const std::map<std::string, std::string>& renames() const { return renames_; }
     bool number(const std::string& name, double& value) const override {
         json5::value v;
         if (!field(name, v)) return false;
@@ -611,13 +657,28 @@ private:
 
     const json5::value& nv_;
     bool declareSpare_;
+    std::map<std::string, std::string> renames_;
     json5::value extra_;
     bool hasExtra_ = false;
 };
 
-void readNodeBody(Node& n, const json5::value& nv, bool declareSpare) {
+// Returns the spare parameters read under another name (renameClashingSpares).
+std::map<std::string, std::string> readNodeBody(Node& n, const json5::value& nv, bool declareSpare) {
     JsonNodeReader reader(nv, declareSpare);
     n.load(reader);
+    return reader.renames();
+}
+
+// After a node's child graph is read: `parent.<old>` inside follows each renamed spare parameter, and a warning says what was renamed.
+void followSpareRenames(Node& n, const std::map<std::string, std::string>& renames) {
+    for (const auto& [from, to] : renames) {
+        size_t rewritten = 0;
+        if (Network* child = n.childNetwork(); child != nullptr && !n.isAssetInstance()) {
+            rewritten = rewriteParentReferences(*child, from, to, n.isSpareRamp(to));
+        }
+        lastWarnings.push_back("node '" + n.name() + "' (" + n.typeName() + "): the promoted parameter '" + from + "' is now '" + to + "', since '" +
+                               from + "' is a parameter of the node type; " + std::to_string(rewritten) + " reference(s) inside rewritten");
+    }
 }
 
 // A subnet's child graph is kept apart from its body: a snapshot stores it as a separate chunk.
@@ -659,8 +720,9 @@ void loadNode(Network& net, const json5::value& nv, size_t index, std::vector<st
             inputs.resize(static_cast<size_t>(n.inputCount()), invalidNodeId);
         } else {
             if (!n.hasVariableInputs() && inputs.size() != static_cast<size_t>(n.inputCount())) fail(inputsWhere + " must be an array of " + std::to_string(n.inputCount()) + " ids");
-            readNodeBody(n, nv, true);
+            const std::map<std::string, std::string> renames = readNodeBody(n, nv, true);
             readNodeGraph(n, nv);
+            followSpareRenames(n, renames);
         }
         wiring.emplace_back(id, std::move(inputs));
     } catch (const std::runtime_error& e) {
@@ -725,6 +787,7 @@ void registerEmbeddedAssets(const json5::value& root) {
 }
 
 void loadFromValue(Network& net, const json5::value& root) {
+    lastWarnings.clear();
     if (!root.is_object()) fail("the root must be an object");
     if (requireStringMember(root, "format", "format") != graphFormat) fail("not a jitnodes graph (format is not 'jitnodes')");
     const int version = static_cast<int>(requireNumberMember(root, "version", "version"));
@@ -1056,6 +1119,9 @@ void transferParameters(const Node& from, Node& to) {
         if (std::find(kept.begin(), kept.end(), name) != kept.end()) to.setString(name, from.getString(name));
     for (const std::string& name : from.geometryNames())
         if (to.hasGeometryParam(name)) to.setGeometryParam(name, from.geometryParam(name));
+    if (from.hasTransformOffset() && to.hasTransformOffset()) {
+        to.setTransformOffset(from.transformOffset());
+    }
 }
 
 bool isOutdated(const Node& n, const std::string& typeName) {
@@ -1289,7 +1355,10 @@ static void renewUids(Network& net, Node& n) {
     for (NodeId id : child->nodeIds()) renewUids(*child, child->node(id));
 }
 
+const std::vector<std::string>& loadWarnings() { return lastWarnings; }
+
 std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips) {
+    lastWarnings.clear();
     std::vector<NodeId> created;
     try {
         std::map<std::string, size_t> indexOf;
@@ -1299,8 +1368,9 @@ std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips)
             if (json5::from_string(*clips[i].text, doc)) fail("the copied node is corrupt");
             const NodeId id = net.addNode(clips[i].type, net.uniqueName(clips[i].name));
             created.push_back(id);
-            readNodeBody(net.node(id), doc, true);
+            const std::map<std::string, std::string> spareRenames = readNodeBody(net.node(id), doc, true);
             readNodeGraph(net.node(id), doc);
+            followSpareRenames(net.node(id), spareRenames);
             renewUids(net, net.node(id));
             indexOf[clips[i].name] = i;
             if (net.node(id).name() != clips[i].name) renames[clips[i].name] = net.node(id).name();

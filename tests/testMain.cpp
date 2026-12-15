@@ -3179,6 +3179,249 @@ TEST(subnetsSupportSeveralInputsAndReportErrors) {
     CHECK(message.find("only valid inside a subnet") != std::string::npos);
 }
 
+// The object transform of a subnet: the transform node's parameters and offset, applied after the contents.
+
+TEST(subnetObjectTransformHasTheTransformNodesParameters) {
+    SubnetRig rig;
+    Node& sub = rig.net.node(rig.sub);
+    CHECK(sub.hasObjectTransform() && sub.hasTransformOffset() && sub.transformOffset() == Matrix2D());
+    const Node& reference = rig.inner().node(rig.xf);
+    for (const std::string& name : transformParamNames()) {
+        CHECK(sub.hasFloat(name) && !sub.isSpare(name));
+        CHECK(sub.baseFloat(name) == reference.baseFloat(name) && sub.baseFloat(name) == transformParamDefault(name));
+        CHECK(sub.paramTags(name) == reference.paramTags(name));
+    }
+    CHECK(sub.spareNames().empty());
+    CHECK(!reference.hasObjectTransform() && !rig.net.node(rig.line).hasObjectTransform());
+}
+
+TEST(subnetObjectTransformAppliesAfterTheContentsLikeATransformNode) {
+    SubnetRig rig;
+    Node& sub = rig.net.node(rig.sub);
+    rig.inner().node(rig.xf).setFloat("tx", 10.0f);   // the contents: (10,0) (11,0) (12,0)
+    auto geo = rig.net.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 10.0f);
+
+    sub.setFloat("sx", 2.0f);
+    geo = rig.net.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 20.0f);
+    CHECK_NEAR(geo->x()[2], 24.0f);
+    CHECK(rig.inner().node(rig.xf).cookCount() == 1);   // the contents were not cooked again
+    sub.setFloat("px", 10.0f);                           // about the pivot: 10 + 2 (x - 10)
+    geo = rig.net.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 10.0f);
+    CHECK_NEAR(geo->x()[2], 14.0f);
+    sub.setFloat("sx", 1.0f);
+    sub.setFloat("px", 0.0f);
+    sub.setFloat("rot", 90.0f);                          // (10,0) turns to (0,10)
+    geo = rig.net.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 0.0f);
+    CHECK_NEAR(geo->y()[0], 10.0f);
+    sub.setTransformOffset(Matrix2D::translation(0.0, 5.0));   // after the values
+    geo = rig.net.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 0.0f);
+    CHECK_NEAR(geo->y()[0], 15.0f);
+    CHECK(throwsRuntimeError([&] { rig.net.node(rig.line).setTransformOffset(Matrix2D::translation(1.0, 0.0)); }));
+
+    // Every parameter at once gives what the same values on a transform node give.
+    const std::pair<const char*, float> values[] = {{"tx", 3.0f}, {"ty", -2.0f}, {"rot", 30.0f}, {"sx", 2.0f},
+                                                    {"sy", 0.5f}, {"skew", 20.0f}, {"px", 1.0f}, {"py", 1.5f}};
+    SubnetRig outer;
+    SubnetRig inner;
+    outer.inner().node(outer.xf).setFloat("ty", 1.0f);     // so y is not 0 and skew shows
+    inner.inner().node(inner.xf).setFloat("ty", 1.0f);
+    const NodeId after = inner.inner().addNode("transform", "after");
+    inner.inner().connect(inner.xf, after);
+    inner.inner().setDisplayNode(after);
+    for (const auto& [name, value] : values) {
+        outer.net.node(outer.sub).setFloat(name, value);
+        inner.inner().node(after).setFloat(name, value);
+    }
+    const Matrix2D offset = Matrix2D::rotation(0.5).then(Matrix2D::translation(4.0, 0.0));
+    outer.net.node(outer.sub).setTransformOffset(offset);
+    inner.inner().node(after).setTransformOffset(offset);
+    const auto a = outer.net.cookDisplay();
+    const auto b = inner.net.cookDisplay();
+    CHECK(a->pointCount() == 3 && b->pointCount() == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK_NEAR(a->x()[i], b->x()[i]);
+        CHECK_NEAR(a->y()[i], b->y()[i]);
+    }
+    const Matrix2D m = dynamic_cast<const SubnetNode&>(outer.net.node(outer.sub)).objectMatrix();
+    const auto [x0, y0] = m.apply(0.0, 1.0);
+    CHECK_NEAR(a->x()[0], float(x0));
+    CHECK_NEAR(a->y()[0], float(y0));
+}
+
+TEST(subnetObjectTransformAnimatesAndIsReadInsideAsParent) {
+    SubnetRig rig;
+    Node& sub = rig.net.node(rig.sub);
+    sub.setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {2.0, 4.0f, KeyInterp::linear}});
+    CHECK(rig.net.dependsOnTime(rig.sub) && !rig.net.dependsOnTime(rig.line));
+    rig.net.setTime(1.0);
+    CHECK_NEAR(rig.net.cookDisplay()->x()[0], 2.0f);
+    rig.net.setTime(2.0);
+    CHECK_NEAR(rig.net.cookDisplay()->x()[0], 4.0f);
+    sub.setExpression("ty", "time * 3");
+    CHECK_NEAR(rig.net.cookDisplay()->y()[0], 6.0f);
+    CHECK(rig.net.node(rig.line).cookCount() == 1);
+
+    SubnetRig reads;
+    reads.inner().node(reads.xf).setExpression("ty", "parent.sx * 10");
+    CHECK_NEAR(reads.net.cookDisplay()->y()[0], 10.0f);
+    reads.net.node(reads.sub).setFloat("sx", 3.0f);    // scales x only; the contents read it for y
+    const auto geo = reads.net.cookDisplay();
+    CHECK_NEAR(geo->y()[0], 30.0f);
+    CHECK_NEAR(geo->x()[2], 6.0f);
+}
+
+TEST(loopSubnetsHaveNoObjectTransform) {
+    for (const char* type : {"foreach", "solver"}) {
+        Network net;
+        Node& loop = net.node(net.addNode(type));
+        CHECK(!loop.hasObjectTransform() && !loop.hasTransformOffset());
+        for (const std::string& name : transformParamNames()) {
+            CHECK(!loop.hasFloat(name));
+        }
+        CHECK(throwsRuntimeError([&] { loop.setTransformOffset(Matrix2D::translation(1.0, 0.0)); }));
+        CHECK(dynamic_cast<SubnetNode&>(loop).objectMatrix() == Matrix2D());
+        loop.addSpareFloat("tx", 2.0f);     // a loop may promote the name
+        CHECK(loop.isSpare("tx"));
+    }
+    for (const char* type : {"subnet0", "subnet", "subnet2", "subnet3", "subnet4"}) {
+        Network net;
+        CHECK(net.node(net.addNode(type)).hasObjectTransform());
+    }
+}
+
+TEST(subnetObjectTransformIsSavedOnlyWhenNotTheIdentity) {
+    Network net;
+    const NodeId sub = net.addNode("subnet0", "sub");
+    Network& inner = subnetOf(net, sub).network();
+    const NodeId line = inner.addNode("line", "l");
+    inner.node(line).setFloat("count", 3.0f);
+    inner.node(line).setFloat("length", 2.0f);
+    inner.setDisplayNode(line);
+    net.setDisplayNode(sub);
+    const std::string plain = saveNetwork(net);
+    for (const std::string& name : transformParamNames()) {
+        CHECK(plain.find("\"" + name + "\"") == std::string::npos);
+    }
+    CHECK(plain.find("offsetA") == std::string::npos);
+
+    Node& n = net.node(sub);
+    n.setFloat("tx", 3.0f);
+    n.setFloat("sy", 2.0f);
+    n.setKeyframes("rot", {{0.0, 0.0f, KeyInterp::linear}, {2.0, 90.0f, KeyInterp::linear}});
+    n.setExpression("ty", "time * 2");
+    n.addParamTag("px", "color:red");
+    n.setTransformOffset(Matrix2D::translation(0.5, 0.25));
+    const std::string text = saveNetwork(net);
+    CHECK(text.find("\"sx\"") == std::string::npos && text.find("\"skew\"") == std::string::npos);
+    CHECK(text.find("\"sy\"") != std::string::npos && text.find("offsetE") != std::string::npos);
+
+    Network loaded;
+    loadNetwork(loaded, text);
+    CHECK(loadWarnings().empty());
+    Node& back = loaded.node(sub);
+    CHECK(back.hasSameStateAs(n));
+    CHECK(back.transformOffset() == n.transformOffset() && back.baseFloat("sx") == 1.0f);
+    net.setTime(1.0);
+    loaded.setTime(1.0);
+    const auto a = net.cookDisplay();
+    const auto b = loaded.cookDisplay();
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(a->x()[i] == b->x()[i] && a->y()[i] == b->y()[i]);
+    }
+    CHECK_NEAR(a->x()[0], 3.0f + 0.5f);
+
+    const std::vector<NodeId> pasted = pasteNodes(net, clipsFromText(clipsToText({copyNode(net, sub)})));
+    CHECK(pasted.size() == 1 && net.node(pasted[0]).transformOffset() == n.transformOffset() && net.node(pasted[0]).baseFloat("tx") == 3.0f);
+    CHECK(net.node(pasted[0]).keyframes("rot").size() == 2);
+
+    const GraphSnapshot before = snapshotNetwork(net);
+    n.setFloat("tx", 7.0f);
+    n.setTransformOffset(Matrix2D());
+    const GraphSnapshot after = snapshotNetwork(net, &before);
+    CHECK(!sameGraph(before, after));
+    restoreSnapshot(net, before, &after);
+    CHECK(net.node(sub).baseFloat("tx") == 3.0f && net.node(sub).transformOffset() == Matrix2D::translation(0.5, 0.25));
+    CHECK(net.node(sub).clone()->hasSameStateAs(net.node(sub)));
+}
+
+TEST(anObjectTransformNameCannotBePromotedAndAnOldFileIsRenamed) {
+    SubnetRig rig;
+    Node& sub = rig.net.node(rig.sub);
+    CHECK(throwsRuntimeError([&] { sub.addSpareFloat("tx", 1.0f); }));
+    CHECK(throwsRuntimeError([&] { sub.addSpareRamp("rot", Ramp().toText()); }));
+    CHECK(sub.spareNames().empty() && sub.baseFloat("tx") == 0.0f);
+
+    sub.addSpareFloat("amount", 2.0f);
+    rig.inner().node(rig.xf).setExpression("ty", "parent.amount * 3");
+    std::string text = saveNetwork(rig.net);
+    // A file from before the object transform, whose subnet promoted a parameter called tx.
+    for (size_t at = text.find("amount"); at != std::string::npos; at = text.find("amount", at)) {
+        text.replace(at, 6, "tx");
+    }
+    Network loaded;
+    loadNetwork(loaded, text);
+    CHECK(loadWarnings().size() == 1);
+    CHECK(loadWarnings()[0].find("'tx' is now 'tx_1'") != std::string::npos);
+    CHECK(loadWarnings()[0].find("1 reference") != std::string::npos);
+    const Node& back = loaded.node(rig.sub);
+    CHECK(back.isSpare("tx_1") && back.baseFloat("tx_1") == 2.0f && !back.isSpare("tx") && back.baseFloat("tx") == 0.0f);
+    CHECK(subnetOf(loaded, rig.sub).network().node(rig.xf).expression("ty") == "parent.tx_1 * 3");
+    const auto geo = loaded.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 0.0f);
+    CHECK_NEAR(geo->y()[0], 6.0f);
+
+    Network again;
+    loadNetwork(again, saveNetwork(loaded));
+    CHECK(loadWarnings().empty());
+
+    // The same for a pasted clip from before.
+    NodeClip clip = copyNode(rig.net, rig.sub);
+    std::string clipText = *clip.text;
+    for (size_t at = clipText.find("amount"); at != std::string::npos; at = clipText.find("amount", at)) {
+        clipText.replace(at, 6, "tx");
+    }
+    clip.text = std::make_shared<const std::string>(clipText);
+    const std::vector<NodeId> pasted = pasteNodes(rig.net, {clip});
+    CHECK(loadWarnings().size() == 1 && rig.net.node(pasted[0]).isSpare("tx_1"));
+}
+
+TEST(assetsCannotPromoteAnObjectTransformNameAndInstancesHaveOne) {
+    SubnetRig rig;
+    subnetOf(rig.net, rig.sub).addSpareFloat("amount", 2.0f);
+    rig.inner().node(rig.xf).setExpression("tx", "parent.amount");
+    AssetDefinition d = AssetDefinition::fromNode(rig.net, rig.sub, "objectTransformAsset");
+    CHECK(d.validate().empty());
+    AssetDefinition reserved = d;
+    reserved.params[0].name = "rot";
+    CHECK(reserved.validate().find("reserved") != std::string::npos);
+    CHECK(throwsRuntimeError([&] { d.renameParam("amount", "sx"); }));
+
+    registerAsset(d.toText());
+    Network net;
+    const NodeId line = net.addNode("line");
+    net.node(line).setFloat("count", 2.0f);
+    const NodeId instance = net.addNode("objectTransformAsset", "inst");
+    net.connect(line, instance);
+    net.setDisplayNode(instance);
+    Node& n = net.node(instance);
+    CHECK(n.hasObjectTransform() && n.isAssetInstance());
+    CHECK_NEAR(net.cookDisplay()->x()[0], 2.0f);
+    n.setFloat("ty", 5.0f);
+    n.setTransformOffset(Matrix2D::translation(1.0, 0.0));
+    const auto geo = net.cookDisplay();
+    CHECK_NEAR(geo->x()[0], 3.0f);
+    CHECK_NEAR(geo->y()[0], 5.0f);
+
+    Network loaded;
+    loadNetwork(loaded, saveNetwork(net));
+    CHECK(loaded.node(instance).baseFloat("ty") == 5.0f && loaded.node(instance).transformOffset() == Matrix2D::translation(1.0, 0.0));
+}
+
 TEST(editingTheEndOfALongFusedChainKeepsTheRestCooked) {
     Network net;
     const NodeId line = net.addNode("line");

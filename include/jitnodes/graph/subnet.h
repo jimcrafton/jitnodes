@@ -15,9 +15,13 @@ namespace jitnodes {
 // its result is the child network's display node, and parameters added with addSpareFloat ("promoted"
 // parameters) are visible inside as `parent.<name>` in expressions. The child shares the parent's kernel
 // cache and thread pool and follows its time and fps.
+//
+// With `objectTransform` (the default; loop subnets pass false) the subnet is an object container: it has the `transform` node's parameters
+// (transformParamNames: same names, defaults, tags and order of operations) and offset as its own, applied to the child network's result.
+// Those names cannot be promoted; they are saved only when they differ from the identity, so a file from before them reads the same.
 class SubnetNode : public Node {
 public:
-    SubnetNode(std::string typeName, int inputCount);
+    SubnetNode(std::string typeName, int inputCount, bool objectTransform = true);
 
     Network& network() { return inner_; }
     const Network& network() const { return inner_; }
@@ -26,6 +30,17 @@ public:
     const Network* childNetwork() const override { return &inner_; }
     bool childDependsOnTime() const override { return inner_.anyDependsOnTime(); }
     void onAttached(Network& owner) override { inner_.setParent(&owner, id()); }
+
+    bool hasObjectTransform() const override { return objectTransform_; }
+    bool hasTransformOffset() const override { return objectTransform_; }
+    Matrix2D transformOffset() const override { return offset_; }
+    // Throws std::runtime_error for a subnet without an object transform.
+    void setTransformOffset(const Matrix2D& offset) override;
+    // The object transform's matrix at the latest evaluation: its parameters' matrix, then the offset. The identity without one.
+    Matrix2D objectMatrix() const;
+
+    void save(NodeWriter& out) const override;
+    void load(NodeReader& in) override;
 
     GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>& inputs) override;
 
@@ -36,6 +51,8 @@ protected:
 
 private:
     Network inner_{1};
+    bool objectTransform_;
+    Matrix2D offset_;
     std::vector<float> lastSpare_;
     std::vector<std::string> lastSpareRamps_;
     bool cooked_ = false;

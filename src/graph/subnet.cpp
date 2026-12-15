@@ -3,6 +3,8 @@
 #include <memory>
 #include <stdexcept>
 
+#include "nodeUtil.h"
+
 namespace jitnodes {
 
 namespace {
@@ -24,11 +26,67 @@ void add(const char* typeName, Args... args) {
 
 }  // namespace
 
-SubnetNode::SubnetNode(std::string typeName, int inputCount) : Node(std::move(typeName), inputCount) {}
+SubnetNode::SubnetNode(std::string typeName, int inputCount, bool objectTransform)
+    : Node(std::move(typeName), inputCount), objectTransform_(objectTransform) {
+    if (objectTransform_) {
+        declareTransformParams();
+    }
+}
+
+void SubnetNode::setTransformOffset(const Matrix2D& offset) {
+    if (!objectTransform_) {
+        Node::setTransformOffset(offset);
+        return;
+    }
+    const Matrix2D kept = floatPrecision(offset);
+    if (kept == offset_) {
+        return;
+    }
+    offset_ = kept;
+    cookedStateChanged();
+}
+
+Matrix2D SubnetNode::objectMatrix() const {
+    if (!objectTransform_) {
+        return Matrix2D();
+    }
+    return transformParamsMatrix(*this).then(offset_);
+}
+
+void SubnetNode::save(NodeWriter& out) const {
+    Node::save(out);
+    if (objectTransform_) {
+        saveTransformOffset(out, offset_);
+    }
+}
+
+void SubnetNode::load(NodeReader& in) {
+    Node::load(in);
+    if (objectTransform_) {
+        setTransformOffset(loadTransformOffset(in));
+    }
+}
 
 GeometryHandle SubnetNode::cook(CookContext& ctx, const std::vector<GeometryHandle>& inputs) {
     if (!ctx.network) throw std::runtime_error("subnet cooked outside a network");
-    return cookInner(*ctx.network, ctx.time, inputs, false);
+    GeometryHandle result = cookInner(*ctx.network, ctx.time, inputs, false);
+    const Matrix2D m = objectMatrix();
+    if (m == Matrix2D() || !result || result->pointCount() == 0) {
+        return result;
+    }
+    auto moved = std::make_shared<Geometry>(*result);
+    float* x = moved->x();
+    float* y = moved->y();
+    const float a = float(m.a), b = float(m.b), c = float(m.c), d = float(m.d), e = float(m.e), f = float(m.f);
+    parallelChunks(ctx.pool, moved->pointCount(), [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            const float px = x[i];
+            const float py = y[i];
+            x[i] = a * px + c * py + e;
+            y[i] = b * px + d * py + f;
+        }
+    });
+    return moved;
 }
 
 GeometryHandle SubnetNode::cookInner(const Network& outer, double time, const std::vector<GeometryHandle>& externals, bool refresh) {
@@ -43,8 +101,10 @@ GeometryHandle SubnetNode::cookInner(const Network& outer, double time, const st
     inner_.setTime(time);
     inner_.setExternalInputs(externals);
 
-    std::vector<float> spare;
-    for (const std::string& name : spareNames()) spare.push_back(getFloat(name));
+    std::vector<float> spare;   // every float, so `parent.tx` (the object transform) refreshes as a promoted one does
+    for (const std::string& name : floatNames()) {
+        spare.push_back(getFloat(name));
+    }
     std::vector<std::string> ramps;   // the followed texts, so a ramp that itself follows an outer one counts
     for (const std::string& name : spareRampNames()) ramps.push_back(rampText(name));
     if (refresh || !cooked_ || spare != lastSpare_ || ramps != lastSpareRamps_) inner_.invalidateReferencesTo("parent");
