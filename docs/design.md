@@ -160,13 +160,26 @@ Network -> Node::cook(CookContext, inputs) -> GeometryHandle (immutable, shared)
   available in this environment to validate it, and untested numeric code generation is not worth shipping.
 
 ## Persistence and tooling
-- Graph files (`graph/serialize.h`): `saveNetwork` writes strict JSON through the vendored json5 library
-  (`3rdparty/json5`, P-i-N/json5, MIT, header-only; the same library used by newui). `loadNetwork` accepts full
-  JSON5, so hand-edited files may contain comments, trailing commas and unquoted keys
-  (`examples/graphs/wobble.json`). The file stores `format`, `version` (currently 1), `fps`, optional `time`,
-  `display`, and per node: `id`, `type`, `name`, `floats` (base values), `strings`, optional `expressions` and
-  `keyframes`, and `inputs` (node ids, 0 = unconnected). Floats are written as the shortest text that round-trips,
-  so save -> load -> save is byte-identical. Cooked geometry is never saved.
+- Graph files (`graph/serialize.h`): `saveNetwork` builds the graph with the vendored json5 library
+  (`3rdparty/json5`, P-i-N/json5, MIT, header-only; the same library used by newui) and writes it with `tidyJson5`
+  (`core/tidyJson.h`), which asset definitions, clips and curvy's files use too. `loadNetwork` accepts full JSON5
+  (comments, trailing commas, quoted or unquoted keys; `examples/graphs/wobble.json`). The file stores `format`,
+  `version` (currently 1), `fps`, optional `time`, `display`, and per node: `id`, `type`, `name`, `floats` (base
+  values), `strings`, optional `expressions` and `keyframes`, and `inputs` (node ids). Floats are written at 9
+  significant digits, so save -> load -> save is byte-identical. Cooked geometry is never saved. `saveNetwork(...,
+  compact)` writes one line instead, for fingerprints and copies that only the machine reads.
+- Layout (`tidyJson5`, 2026-12-16): an object or array goes on one line when that line fits in 120 columns from its
+  indent; a node's record (an object with a string `type` and no child `graph`, `geometries` or written geometry
+  inside) always goes on one line, however long; an array of plain numbers or strings that does not fit is packed, as
+  many values to a line as fit; everything else is one member per line, two-space indent. Keys are unquoted (the
+  reader accepts only identifier keys, quoted or not, so attribute names are stored as values).
+- Left out, because the reader restores them: a parameter equal to its node type's declared default (an asset's: its
+  definition's) unless it is keyed or has an expression; empty `floats`, `strings`, `inputs`, `tags`, `geometries`;
+  a subnet graph's `fps` when it equals its parent's. The reader starts every node from `NodeRegistry::create`, and an
+  instance of an older asset version from the definition of that version the file embeds. **Changing a node type's
+  declared default therefore changes every file that left that parameter out** (as in Houdini, where a file stores
+  only what differs from the defaults). Measured on curvy's files: 58-67% smaller (largeDocument 13.3 ->
+  4.9 MB), three quarters of the old size having been indentation.
 - Loading is atomic: the file is first loaded into a scratch network, and the real network is only replaced if that
   succeeds. Errors name the node (`node #2 ('b', null): ...`) and cover unknown types and parameters, duplicate or
   missing ids, cycles, bad expressions, unsupported versions and a missing display node. Node ids are preserved
@@ -175,10 +188,11 @@ Network -> Node::cook(CookContext, inputs) -> GeometryHandle (immutable, shared)
   missing key is not null. The loader therefore checks key presence through `object_view::find` and never inspects
   the value returned by `operator[]` for a missing key.
 - Undo/redo (`graph/history.h`): `History::commit(label)` after an edit, `undo()/redo()` with labels, a size limit,
-  and redo truncation on a new edit. A state is a `GraphSnapshot` (`serialize.h`): per node its JSON text (without
-  wiring), type, name, spare parameter names and input ids, plus the display node and fps; the playhead and asset
-  definitions are not included. Unchanged nodes share their text with the previous state (`shared_ptr`), so 30 edits
-  of a 60-node graph store about one graph plus 30 node texts (`History::storedBytes`).
+  and redo truncation on a new edit. A state is a `GraphSnapshot` (`serialize.h`): per node a clone of its state
+  (without wiring), type, name, spare parameter names and input ids, plus the display node and fps; the playhead and
+  asset definitions are not included. Unchanged nodes share their state with the previous snapshot (`shared_ptr`), so
+  30 edits of a 60-node graph store about one graph plus 30 node states (`History::storedBytes`). Snapshots do not go
+  through text, so the file layout does not change undo's memory or speed.
   `restoreSnapshot` compares the live graph (always re-snapshotted, so uncommitted edits are discarded) with the target
   and only touches differences: nodes missing from the target are removed; nodes whose type, name or spare set changed
   are removed and created again (`rebuilt`); nodes whose text changed are updated in place (animation cleared, then

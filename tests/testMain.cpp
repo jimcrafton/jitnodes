@@ -15,6 +15,10 @@
 #include <vector>
 
 #include "jitnodes/jitnodes.h"
+#include "jitnodes/core/tidyJson.h"
+
+#include <json5/json5_builder.hpp>
+#include <json5/json5_input.hpp>
 #include "../src/graph/nodeUtil.h"
 
 using namespace jitnodes;
@@ -2575,7 +2579,7 @@ TEST(saveAndLoadRoundTripPreservesGraphAndResults) {
         expectSameGeometry(*original.net.cookDisplay(), *loaded.cookDisplay());
         CHECK(loaded.cookDisplay()->findAttrib(AttribClass::point, "id")->type() == AttribType::int32);
     }
-    CHECK(text.find("\"format\": \"jitnodes\"") != std::string::npos);
+    CHECK(text.find("format: \"jitnodes\"") != std::string::npos);
 }
 
 TEST(loadAcceptsJson5AndReportsProblems) {
@@ -3418,7 +3422,7 @@ TEST(subnetObjectTransformIsSavedOnlyWhenNotTheIdentity) {
     net.setDisplayNode(sub);
     const std::string plain = saveNetwork(net);
     for (const std::string& name : transformParamNames()) {
-        CHECK(plain.find("\"" + name + "\"") == std::string::npos);
+        CHECK(plain.find(" " + name + ":") == std::string::npos);
     }
     CHECK(plain.find("offsetA") == std::string::npos);
 
@@ -3430,8 +3434,8 @@ TEST(subnetObjectTransformIsSavedOnlyWhenNotTheIdentity) {
     n.addParamTag("px", "color:red");
     n.setTransformOffset(Matrix2D::translation(0.5, 0.25));
     const std::string text = saveNetwork(net);
-    CHECK(text.find("\"sx\"") == std::string::npos && text.find("\"skew\"") == std::string::npos);
-    CHECK(text.find("\"sy\"") != std::string::npos && text.find("offsetE") != std::string::npos);
+    CHECK(text.find("sx:") == std::string::npos && text.find("skew:") == std::string::npos);
+    CHECK(text.find("sy:") != std::string::npos && text.find("offsetE") != std::string::npos);
 
     Network loaded;
     loadNetwork(loaded, text);
@@ -3767,7 +3771,7 @@ TEST(subnetsRoundTripThroughFiles) {
     rig.inner().node(rig.xf).setExpression("tx", "parent.amount + time");
     rig.inner().node(rig.xf).setFloat("sy", 3.0f);
     const std::string text = saveNetwork(rig.net);
-    CHECK(text.find("\"graph\"") != std::string::npos && text.find("\"spare\"") != std::string::npos);
+    CHECK(text.find("graph:") != std::string::npos && text.find("spare:") != std::string::npos);
 
     Network copy(1);
     loadNetwork(copy, text);
@@ -3805,9 +3809,9 @@ TEST(assetsRegisterAsNodeTypesAndInstancesAreIndependent) {
     CHECK(net.node(one).isAssetInstance() && net.node(one).inputCount() == 1);
 
     const std::string graphText = saveNetwork(net);
-    CHECK(graphText.find("\"assets\"") != std::string::npos);
+    CHECK(graphText.find("assets:") != std::string::npos);
     size_t graphKeys = 0;
-    for (size_t pos = 0; (pos = graphText.find("\"graph\"", pos)) != std::string::npos; ++pos) ++graphKeys;
+    for (size_t pos = 0; (pos = graphText.find("graph:", pos)) != std::string::npos; ++pos) ++graphKeys;
     CHECK(graphKeys == 1);  // only the embedded definition, not the instances
 
     Network copy(1);
@@ -3815,7 +3819,7 @@ TEST(assetsRegisterAsNodeTypesAndInstancesAreIndependent) {
     CHECK(saveNetwork(copy) == graphText);
     CHECK_NEAR(copy.cook(copy.findNode("two"))->x()[0], 10.0f);
 
-    registerAsset(definition.substr(0, definition.find("\"amount\": 0.5")) + "\"amount\": 0.1" + definition.substr(definition.find("\"amount\": 0.5") + 13));
+    registerAsset(definition.substr(0, definition.find("amount: 0.5")) + "amount: 0.1" + definition.substr(definition.find("amount: 0.5") + 11));
     NodeId fresh = net.addNode("scaleAssetT", "fresh");
     net.connect(line, fresh);
     CHECK_NEAR(net.cook(fresh)->x()[0], 1.0f);
@@ -4514,7 +4518,7 @@ TEST(historySharesUnchangedNodeText) {
         if (i) net.connect(ids[static_cast<size_t>(i) - 1], ids.back());
     }
     History history(net);
-    const size_t fullSnapshot = saveNetwork(net, false).size();
+    const size_t fullSnapshot = history.storedBytes();
     for (int i = 0; i < 30; ++i) {
         net.node(ids[static_cast<size_t>(i) + 1]).setFloat("tx", static_cast<float>(i) + 1.0f);
         CHECK(history.commit("edit"));
@@ -4606,7 +4610,7 @@ TEST(assetMigrationHooksUpgradeInstancesInPlaceAndOnLoad) {
     net.node(a).setFloat("amount", 2.0f);
     CHECK_NEAR(net.cookDisplay()->x()[0], 2.0f);
     const std::string oldText = saveNetwork(net);
-    CHECK(oldText.find("\"assetVersion\"") != std::string::npos);
+    CHECK(oldText.find("assetVersion:") != std::string::npos);
 
     define(2, true);
     CHECK(outdatedAssetInstances(net) == 1 && updateAssetInstances(net) == 1);
@@ -4779,7 +4783,7 @@ TEST(unlockingAnAssetInstanceGivesAnEditableSubnetWithTheSameBehaviour) {
     inner.node(inner.findNode("xf")).setExpression("tx", "parent.amount * 100");
     net.node(inst).setFloat("amount", 5.0f);
     CHECK_NEAR(net.cookDisplay()->x()[0], 500.0f);
-    CHECK(saveNetwork(net).find("\"graph\"") != std::string::npos);
+    CHECK(saveNetwork(net).find("graph:") != std::string::npos);
     CHECK(NodeRegistry::instance().assetNames().size() >= 1);
     const std::vector<std::string> names = NodeRegistry::instance().assetNames();
     CHECK(std::find(names.begin(), names.end(), "unlockTestAsset") != names.end());
@@ -8961,7 +8965,7 @@ TEST(assetFilesFromBeforeParamsStillRead) {
     CHECK(d.name == "wobbleAsset" && d.params.size() == 2 && d.params[0].name == "amount" && d.params[1].name == "speed");
     CHECK(std::fabs(d.params[0].defaultValue - 0.3f) < 1e-6f && d.params[1].defaultValue == 3.0f);
     CHECK(d.validate().empty());
-    CHECK(d.toText().find("\"promote\"") != std::string::npos && d.toText().find("\"params\"") != std::string::npos);
+    CHECK(d.toText().find("promote:") != std::string::npos && d.toText().find("params:") != std::string::npos);
 }
 
 TEST(assetDefinitionValidationReportsEachProblem) {
@@ -11274,6 +11278,289 @@ TEST(pathReferencesSurviveSnapshotsAndFiles) {
     CHECK_NEAR(loaded.cook(rig.a)->x()[0], 6.0f);
     subnetOf(loaded, rig.b).network().node(rig.xb).setFloat("tx", 1.0f);
     CHECK_NEAR(loaded.cook(rig.a)->x()[0], 2.0f);
+}
+
+std::string tidyOf(const std::string& text) {
+    json5::document doc;
+    CHECK(!json5::from_string(text, doc));
+    return tidyJson5(doc);
+}
+
+size_t lineCount(const std::string& text) { return static_cast<size_t>(std::count(text.begin(), text.end(), '\n')); }
+
+size_t longestLine(const std::string& text) {
+    size_t longest = 0;
+    size_t start = 0;
+    for (size_t end = text.find('\n'); end != std::string::npos; end = text.find('\n', start)) {
+        longest = std::max(longest, end - start);
+        start = end + 1;
+    }
+    return longest;
+}
+
+TEST(tidyJsonPutsWhatFitsOnOneLine) {
+    CHECK(tidyOf(R"({"a": 1, "b": [1, 2.5, -3], "c": {"d": "x"}, "e": [], "f": {}})") == "{ a: 1, b: [1, 2.5, -3], c: { d: \"x\" }, e: [], f: {} }\n");
+    std::string wide = "{";
+    for (int i = 0; i < 40; ++i) {
+        wide += "key" + std::to_string(i) + ": { value: " + std::to_string(i) + " },";
+    }
+    wide += "}";
+    const std::string text = tidyOf(wide);
+    CHECK(lineCount(text) == 42 && longestLine(text) <= 120);
+    CHECK(text.find("\n  key7: { value: 7 },\n") != std::string::npos);
+}
+
+TEST(tidyJsonPacksLongArraysOfPlainValues) {
+    std::string numbers = "{ values: [";
+    for (int i = 0; i < 300; ++i) {
+        numbers += std::to_string(i * 7) + ".25, ";
+    }
+    numbers += "], names: [";
+    for (int i = 0; i < 40; ++i) {
+        numbers += "\"name" + std::to_string(i) + "\", ";
+    }
+    numbers += "] }";
+    const std::string text = tidyOf(numbers);
+    CHECK(longestLine(text) <= 120);
+    CHECK(lineCount(text) < 40);
+    CHECK(text.find("\n    0.25, 7.25, 14.25, 21.25,") != std::string::npos);
+    CHECK(text.find("\n    \"name0\", \"name1\",") != std::string::npos);
+}
+
+TEST(tidyJsonKeepsANodeRecordOnOneLine) {
+    std::string record = "{ id: 1, type: \"line\", name: \"l\", floats: {";
+    for (int i = 0; i < 30; ++i) {
+        record += "parameter" + std::to_string(i) + ": " + std::to_string(i) + ".5, ";
+    }
+    record += "} }";
+    const std::string text = tidyOf("{ nodes: [" + record + ", { id: 2, type: \"subnet\", name: \"s\", graph: { nodes: [" + record + "] } }] }");
+    const size_t first = text.find("{ id: 1, type: \"line\"");
+    CHECK(first != std::string::npos && text.find("parameter29: 29.5 } }", first) < text.find('\n', first));
+    CHECK(text.find("{ id: 2, type: \"subnet\"") == std::string::npos);
+    CHECK(text.find("\n      type: \"subnet\",\n") != std::string::npos);
+    CHECK(longestLine(text) > 120);
+    std::string prims;
+    for (int i = 0; i < 20; ++i) {
+        prims += "[" + std::to_string(i * 4) + ", 4, 1, 0], ";
+    }
+    const std::string frozen = tidyOf("{ nodes: [{ id: 1, type: \"null\", name: \"n\", frozen: { points: 80, prims: [" + prims + "] } }] }");
+    CHECK(frozen.find("{ id: 1, type: \"null\"") == std::string::npos && longestLine(frozen) <= 120);
+}
+
+TEST(tidyJsonQuotesKeysThatAreNotNames) {
+    json5::document doc;
+    json5::builder b(doc);
+    b.push_object();
+    b["n.x"] = json5::value(1.0);
+    b["9a"] = json5::value(2.0);
+    b["plain_1"] = json5::value(3.0);
+    b.pop();
+    CHECK(tidyJson5(doc) == "{ \"n.x\": 1, \"9a\": 2, plain_1: 3 }\n");
+}
+
+TEST(tidyJsonReadsBackToTheSameValues) {
+    json5::document doc;
+    json5::builder b(doc);
+    b.push_object();
+    b["tenth"] = json5::value(0.1f);
+    b["huge"] = json5::value(1e20);
+    b["text"] = b.new_string("quote \" backslash \\ line\nend");
+    b["small"] = json5::value(-1.5e-7);
+    b["whole"] = json5::value(-42.0);
+    b.pop();
+    const std::string text = tidyJson5(doc);
+    CHECK(text.find("tenth: 0.100000001") != std::string::npos && text.find("whole: -42") != std::string::npos);
+    json5::document back;
+    CHECK(!json5::from_string(text, back));
+    CHECK(tidyJson5(back) == text);
+    CHECK(static_cast<float>(back["tenth"].get<double>()) == 0.1f && back["small"].get<double>() == -1.5e-7 && back["huge"].get<double>() == 1e20);
+    CHECK(std::string(back["text"].get_c_str()) == "quote \" backslash \\ line\nend");
+}
+
+TEST(savedNodesLeaveOutDefaultsAndEmptySections) {
+    Network net;
+    const NodeId plain = net.addNode("line", "plain");
+    const NodeId edited = net.addNode("line", "edited");
+    const NodeId wired = net.addNode("null", "wired");
+    net.connect(edited, wired);
+    net.node(edited).setFloat("count", 5.0f);
+    net.node(edited).setExpression("length", "10");
+    net.node(edited).setKeyframes("y", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 2.0f, KeyInterp::linear}});
+    net.setDisplayNode(wired);
+    const std::string text = saveNetwork(net);
+    const auto recordOf = [&](const std::string& name) {
+        const size_t at = text.find("name: \"" + name + "\"");
+        CHECK(at != std::string::npos);
+        return text.substr(at, text.find('\n', at) - at);
+    };
+    for (const char* section : {"floats:", "strings:", "inputs:", "tags:", "geometries:", "expressions:", "keyframes:"}) {
+        CHECK(recordOf("plain").find(section) == std::string::npos);
+    }
+    CHECK(recordOf("edited").find("floats: { count: 5, length: 10, y: 0 }") != std::string::npos);
+    CHECK(recordOf("edited").find("inputs:") == std::string::npos && recordOf("wired").find("inputs: [") != std::string::npos);
+
+    Network loaded;
+    loadNetwork(loaded, text);
+    CHECK(saveNetwork(loaded) == text);
+    CHECK(loaded.node(loaded.findNode("plain")).getFloat("count") == 100.0f && loaded.node(loaded.findNode("plain")).getFloat("length") == 10.0f);
+    CHECK(loaded.node(loaded.findNode("edited")).expression("length") == "10" && loaded.node(loaded.findNode("edited")).isAnimated("y"));
+    for (double t : {0.0, 0.5, 1.0}) {
+        net.setTime(t);
+        loaded.setTime(t);
+        expectSameGeometry(*net.cookDisplay(), *loaded.cookDisplay());
+    }
+}
+
+TEST(aSubnetLeavesOutAnFpsEqualToItsParents) {
+    SubnetRig rig;
+    rig.net.setFps(30.0);
+    rig.inner().setFps(30.0);
+    const auto fpsKeys = [](const std::string& text) {
+        size_t count = 0;
+        for (size_t at = text.find("fps:"); at != std::string::npos; at = text.find("fps:", at + 1)) {
+            ++count;
+        }
+        return count;
+    };
+    std::string text = saveNetwork(rig.net);
+    CHECK(fpsKeys(text) == 1);
+    Network loaded;
+    loadNetwork(loaded, text);
+    CHECK(subnetOf(loaded, rig.sub).network().fps() == 30.0);
+    CHECK(saveNetwork(loaded) == text);
+
+    rig.inner().setFps(12.0);
+    text = saveNetwork(rig.net);
+    CHECK(fpsKeys(text) == 2);
+    loadNetwork(loaded, text);
+    CHECK(loaded.fps() == 30.0 && subnetOf(loaded, rig.sub).network().fps() == 12.0);
+}
+
+TEST(assetParametersAtTheirDefaultAreLeftOutAndCookTheSameAfterLoading) {
+    SubnetRig rig;
+    subnetOf(rig.net, rig.sub).addSpareFloat("gain", 0.5f);
+    rig.inner().node(rig.xf).setExpression("tx", "parent.gain * 10");
+    registerAsset(saveAsset(rig.net, rig.sub, "defaultsAssetT"));
+
+    Network net;
+    const NodeId line = net.addNode("line", "src");
+    net.node(line).setExpression("count", "3 + floor(time)");
+    const NodeId atDefault = net.addNode("defaultsAssetT", "atDefault");
+    const NodeId atZero = net.addNode("defaultsAssetT", "atZero");
+    const NodeId keyed = net.addNode("defaultsAssetT", "keyed");
+    const NodeId merged = net.addNode("merge", "all");
+    int slot = 0;
+    for (NodeId asset : {atDefault, atZero, keyed}) {
+        net.connect(line, asset);
+        net.connect(asset, merged, slot++);
+    }
+    net.node(atZero).setFloat("gain", 0.0f);
+    net.node(keyed).setKeyframes("gain", {{0.0, 0.5f, KeyInterp::linear}, {2.0, 0.5f, KeyInterp::linear}});
+    net.setDisplayNode(merged);
+
+    const std::string text = saveNetwork(net);
+    const auto recordOf = [&](const std::string& name) {
+        const size_t at = text.find("name: \"" + name + "\"");
+        return text.substr(at, text.find('\n', at) - at);
+    };
+    CHECK(recordOf("atDefault").find("gain:") == std::string::npos);
+    CHECK(recordOf("atZero").find("gain: 0") != std::string::npos && recordOf("keyed").find("gain: 0.5") != std::string::npos);
+
+    Network loaded;
+    loadNetwork(loaded, text);
+    CHECK(saveNetwork(loaded) == text);
+    CHECK(loaded.node(loaded.findNode("atDefault")).getFloat("gain") == 0.5f && loaded.node(loaded.findNode("atZero")).getFloat("gain") == 0.0f);
+    for (double t : {0.0, 1.0, 2.5}) {
+        net.setTime(t);
+        loaded.setTime(t);
+        expectSameGeometry(*net.cookDisplay(), *loaded.cookDisplay());
+    }
+}
+
+TEST(everyNodeTypeReadsBackAtItsDefaultsWhenTheyAreLeftOut) {
+    std::vector<std::string> wrong;
+    size_t checked = 0;
+    for (const std::string& type : NodeRegistry::instance().typeNames()) {
+        Network net(1);
+        NodeId id = invalidNodeId;
+        try {
+            id = net.addNode(type, "n");
+        } catch (const std::exception&) {
+            continue;
+        }
+        const std::unique_ptr<Node> fresh = NodeRegistry::instance().create(type);
+        Network loaded(1);
+        try {
+            loadNetwork(loaded, saveNetwork(net));
+        } catch (const std::exception& e) {
+            wrong.push_back(type + " (" + e.what() + ")");
+            continue;
+        }
+        const Node& back = loaded.node(id);
+        bool same = back.floatNames() == fresh->floatNames() && back.stringNames() == fresh->stringNames();
+        for (const std::string& name : fresh->floatNames()) {
+            same = same && back.hasFloat(name) && back.baseFloat(name) == fresh->baseFloat(name);
+        }
+        for (const std::string& name : fresh->stringNames()) {
+            same = same && back.hasString(name) && back.getString(name) == fresh->getString(name);
+        }
+        if (!same) {
+            wrong.push_back(type);
+        }
+        ++checked;
+    }
+    std::string list;
+    for (const std::string& type : wrong) {
+        list += type + "; ";
+    }
+    if (!wrong.empty()) {
+        throw std::runtime_error("types that do not read back at their defaults: " + list);
+    }
+    std::printf("  %zu node types read back at their defaults\n", checked);
+    CHECK(checked > 50);
+}
+
+TEST(anOlderAssetVersionsLeftOutParametersReadAsThatVersionsDefaults) {
+    auto define = [](int version, float gainDefault) {
+        SubnetRig rig;
+        subnetOf(rig.net, rig.sub).addSpareFloat("gain", gainDefault);
+        rig.inner().node(rig.xf).setExpression("tx", "parent.gain * 10");
+        registerAsset(saveAsset(rig.net, rig.sub, "olderDefaultsAssetT", version));
+    };
+    define(1, 0.5f);
+    Network net;
+    const NodeId line = net.addNode("line", "src");
+    const NodeId a = net.addNode("olderDefaultsAssetT", "a");
+    net.connect(line, a);
+    net.setDisplayNode(a);
+    const std::string oldText = saveNetwork(net);
+    const size_t record = oldText.find("name: \"a\"");
+    CHECK(oldText.substr(record, oldText.find('\n', record) - record).find("gain:") == std::string::npos);
+
+    define(2, 0.9f);
+    Network loaded(1);
+    loadNetwork(loaded, oldText);
+    CHECK(loaded.node(loaded.findNode("a")).getFloat("gain") == 0.5f);
+    CHECK_NEAR(loaded.cookDisplay()->x()[0], 5.0f);
+}
+
+TEST(clipsLeaveOutDefaultsAndPasteIntoAnotherGraph) {
+    Network from;
+    const NodeId src = from.addNode("line", "src");
+    const NodeId xf = from.addNode("transform", "xf");
+    from.connect(src, xf);
+    from.node(xf).setFloat("tx", 4.0f);
+    const std::string text = clipsToText({copyNode(from, src), copyNode(from, xf)});
+    CHECK(text.find("tx: 4") != std::string::npos && text.find("ty:") == std::string::npos);
+    CHECK(clipsToText(clipsFromText(text)) == text);
+
+    Network to;
+    to.addNode("line", "src");
+    const std::vector<NodeId> pasted = pasteNodes(to, clipsFromText(text));
+    CHECK(pasted.size() == 2);
+    const Node& copy = to.node(pasted[1]);
+    CHECK(copy.getFloat("tx") == 4.0f && copy.getFloat("ty") == 0.0f && to.inputOf(pasted[1], 0) == pasted[0]);
+    expectSameGeometry(*from.cook(xf), *to.cook(pasted[1]));
 }
 
 }  // namespace

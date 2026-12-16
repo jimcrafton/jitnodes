@@ -3,17 +3,15 @@
 #include "jitnodes/graph/serialize.h"
 #include "jitnodes/graph/serializeValue.h"
 #include "jitnodes/graph/subnet.h"
+#include "jitnodes/core/tidyJson.h"
 
 #include <json5/json5.hpp>
 #include <json5/json5_builder.hpp>
 #include <json5/json5_input.hpp>
-#include <json5/json5_output.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <iomanip>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 
 namespace jitnodes {
@@ -29,23 +27,9 @@ AssetDefinition::ScriptValidator& scriptValidator() {
 
 [[noreturn]] void fail(const std::string& message) { throw std::runtime_error("asset definition: " + message); }
 
-std::string dumpValueText(const json5::value& v) {
-    json5::writer_params params;
-    params.json_compatible = true;
-    std::ostringstream os;
-    os << std::setprecision(9);
-    json5::to_stream(os, v, params, 0);
-    return os.str();
-}
+std::string dumpValueText(const json5::value& v) { return tidyJson5(v); }
 
-std::string dumpDocumentText(const json5::document& doc) {
-    json5::writer_params params;
-    params.json_compatible = true;
-    std::ostringstream os;
-    os << std::setprecision(9);
-    json5::to_stream(os, doc, params);
-    return os.str();
-}
+std::string dumpDocumentText(const json5::document& doc) { return tidyJson5(doc); }
 
 json5::value copyInto(json5::builder& b, const json5::value& v) {
     if (v.is_object()) {

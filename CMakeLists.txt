@@ -35,6 +35,7 @@ add_library(jitnodes STATIC
   src/core/arena.cpp
   src/core/threadPool.cpp
   src/core/stackGuard.cpp
+  src/core/tidyJson.cpp
   src/geo/geometry.cpp
   src/geo/topology.cpp
   src/geo/pathMotion.cpp
@@ -103,6 +104,7 @@ if(JITNODES_BUILD_TESTS)
   enable_testing()
   add_executable(jitnodesTests tests/testMain.cpp)
   target_link_libraries(jitnodesTests PRIVATE jitnodes::jitnodes)
+  target_include_directories(jitnodesTests PRIVATE "${JITNODES_JSON5_DIR}")
   target_compile_definitions(jitnodesTests PRIVATE JITNODES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME jitnodesTests COMMAND jitnodesTests)
 

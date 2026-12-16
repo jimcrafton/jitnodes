@@ -24,6 +24,7 @@
 #include <variant>
 
 #include "jitnodes/graph/subnet.h"
+#include "jitnodes/core/tidyJson.h"
 
 namespace jitnodes {
 
@@ -75,24 +76,21 @@ KeyTangent parseTangent(const std::string& s) {
     fail("unknown keyframe tangent '" + s + "'");
 }
 
+// A compact dump is for the machine (fingerprints, copies for workers): one line. Anything a person may read is tidy (tidyJson.h).
 std::string dump(const json5::document& doc, bool compact = false) {
+    if (!compact) {
+        return tidyJson5(doc);
+    }
     json5::writer_params params;
     params.json_compatible = true;
-    params.compact = compact;
+    params.compact = true;
     std::ostringstream os;
     os << std::setprecision(9);
     json5::to_stream(os, doc, params);
     return os.str();
 }
 
-std::string dumpValue(const json5::value& v) {
-    json5::writer_params params;
-    params.json_compatible = true;
-    std::ostringstream os;
-    os << std::setprecision(9);
-    json5::to_stream(os, v, params, 0);
-    return os.str();
-}
+std::string dumpValue(const json5::value& v) { return tidyJson5(v); }
 
 // Copies a value (possibly from another document) into the builder's document. `skipKey`, when set, is
 // omitted from the top-level object.
@@ -190,10 +188,12 @@ json5::value writeGeometry(json5::builder& b, const Geometry& g) {
     return b.pop();
 }
 
-// Adds fps/time/display/nodes to the currently open object.
+// Adds fps/time/display/nodes to the currently open object. A subnet's fps is left out when it is its parent's (the reader takes the parent's).
 void writeGraphFields(json5::builder& b, const Network& net, bool includeTime) {
     requireStack("the graph");
-    b["fps"] = json5::value(net.fps());
+    if (net.parent() == nullptr || net.parent()->fps() != net.fps()) {
+        b["fps"] = json5::value(net.fps());
+    }
     if (includeTime) b["time"] = json5::value(net.time());
     b["display"] = json5::value(static_cast<double>(net.displayNode()));
     b.push_array();
@@ -201,25 +201,38 @@ void writeGraphFields(json5::builder& b, const Network& net, bool includeTime) {
     b["nodes"] = b.pop();
 }
 
-thread_local bool skipDefaults = false;
+// The parameter values of a node of the type as the registry makes it, which is what the reader starts from (an asset instance: its
+// definition's defaults); none for a type the registry cannot make. Only the values are kept, not the node: an asset's are taken again
+// when its definition changes.
+struct TypeDefaults {
+    std::map<std::string, float> floats;
+    std::map<std::string, std::string> strings;
+    size_t assetRevision = 0;
+};
 
-// A node of the type as the registry makes it; null for types that cannot be made without more than a name (assets, containers).
-const Node* defaultNode(const std::string& type) {
-    thread_local std::map<std::string, std::unique_ptr<Node>> made;
+const TypeDefaults& defaultsOf(const std::string& type) {
+    thread_local std::map<std::string, TypeDefaults> made;
+    const NodeRegistry& registry = NodeRegistry::instance();
+    const size_t revision = registry.assetRevision(type);
     auto it = made.find(type);
-    if (it == made.end()) {
-        std::unique_ptr<Node> node;
-        const NodeRegistry& registry = NodeRegistry::instance();
-        if (registry.has(type) && !registry.assetText(type)) {
+    if (it == made.end() || it->second.assetRevision != revision) {
+        TypeDefaults defaults;
+        defaults.assetRevision = revision;
+        if (registry.has(type)) {
             try {
-                node = registry.create(type);
+                const std::unique_ptr<Node> node = registry.create(type);
+                for (const std::string& name : node->floatNames()) {
+                    defaults.floats.emplace(name, node->baseFloat(name));
+                }
+                for (const std::string& name : node->stringNames()) {
+                    defaults.strings.emplace(name, node->getString(name));
+                }
             } catch (const std::exception&) {
             }
         }
-        if (node && node->childNetwork() != nullptr) node.reset();
-        it = made.emplace(type, std::move(node)).first;
+        it = made.insert_or_assign(type, std::move(defaults)).first;
     }
-    return it->second.get();
+    return it->second;
 }
 
 // Appends the standard fields of a node (position, flags, parameters) to the object being built; readStandardBody is its counterpart.
@@ -266,26 +279,46 @@ void writeStandardBody(json5::builder& b, const Node& n) {
         b["ptags"] = b.pop();
     }
 
-    // A compact save leaves out what a freshly made node of the type already has: its reader starts from those values.
-    const Node* fresh = skipDefaults ? defaultNode(n.typeName()) : nullptr;
-    b.push_object();
+    // What a freshly made node of the type already has is left out: the reader starts from it. A keyed or expression-driven parameter keeps
+    // its value. Empty sections are left out too.
+    const TypeDefaults& fresh = defaultsOf(n.typeName());
+    const auto sameAsFresh = [&](const std::string& name) {
+        const auto found = fresh.floats.find(name);
+        return found != fresh.floats.end() && found->second == n.baseFloat(name) && n.expression(name).empty() && n.keyframes(name).empty();
+    };
+    std::vector<std::string> floats;
     for (const std::string& name : n.floatNames()) {
-        if (fresh != nullptr && fresh->hasFloat(name) && fresh->baseFloat(name) == n.baseFloat(name) && n.expression(name).empty() && n.keyframes(name).empty()) continue;
-        // An object transform at the identity is left out, so files of containers stay as they were before they had one.
+        if (sameAsFresh(name)) {
+            continue;
+        }
         if (n.hasObjectTransform() && isTransformParam(name) && n.baseFloat(name) == transformParamDefault(name) && n.expression(name).empty() &&
             n.keyframes(name).empty()) {
             continue;
         }
-        b[name] = floatValue(n.baseFloat(name));
+        floats.push_back(name);
     }
-    b["floats"] = b.pop();
+    if (!floats.empty()) {
+        b.push_object();
+        for (const std::string& name : floats) {
+            b[name] = floatValue(n.baseFloat(name));
+        }
+        b["floats"] = b.pop();
+    }
 
-    b.push_object();
+    std::vector<std::string> strings;
     for (const std::string& name : n.stringNames()) {
-        if (fresh != nullptr && fresh->hasString(name) && fresh->getString(name) == n.getString(name)) continue;
-        b[name] = b.new_string(n.getString(name));
+        const auto found = fresh.strings.find(name);
+        if (found == fresh.strings.end() || found->second != n.getString(name)) {
+            strings.push_back(name);
+        }
     }
-    b["strings"] = b.pop();
+    if (!strings.empty()) {
+        b.push_object();
+        for (const std::string& name : strings) {
+            b[name] = b.new_string(n.getString(name));
+        }
+        b["strings"] = b.pop();
+    }
 
     bool hasGeometry = false;
     for (const std::string& name : n.geometryNames()) hasGeometry |= n.geometryParam(name)->pointCount() > 0 || n.geometryParam(name)->primitiveCount() > 0;
@@ -389,7 +422,7 @@ json5::value writeNode(json5::builder& b, const Network& net, NodeId id, bool wi
     if (const auto* asset = dynamic_cast<const AssetNode*>(&n)) b["assetVersion"] = json5::value(asset->version());
     writeNodeBody(b, n);
 
-    if (withInputs) {
+    if (withInputs && n.inputCount() > 0) {
         b.push_array();
         for (int i = 0; i < n.inputCount(); ++i) b += json5::value(static_cast<double>(net.inputOf(id, i)));
         b["inputs"] = b.pop();
@@ -578,13 +611,24 @@ void readStandardBody(Node& n, const json5::value& nv, bool declareSpare, std::m
         if (declareSpare && member(nv, "spare", spare)) {
             const json5::array_view names(spare);
             if (!names.is_valid()) fail("spare must be an array of names");
-            for (const json5::value& s : names) n.addSpareFloat(keyOf(requireString(s, "spare parameter name")), 0.0f);
+            // One the node already has (an asset's parameter) keeps its default: the file leaves out a value equal to it.
+            for (const json5::value& s : names) {
+                const std::string spareName = keyOf(requireString(s, "spare parameter name"));
+                if (!n.isSpare(spareName)) {
+                    n.addSpareFloat(spareName, 0.0f);
+                }
+            }
         }
         json5::value spareRamps;
         if (declareSpare && member(nv, "spareRamps", spareRamps)) {
             const json5::array_view names(spareRamps);
             if (!names.is_valid()) fail("spareRamps must be an array of names");
-            for (const json5::value& s : names) n.addSpareRamp(keyOf(requireString(s, "spare ramp name")), Ramp().toText());
+            for (const json5::value& s : names) {
+                const std::string rampName = keyOf(requireString(s, "spare ramp name"));
+                if (!n.isSpareRamp(rampName)) {
+                    n.addSpareRamp(rampName, Ramp().toText());
+                }
+            }
         }
         for (auto [key, value] : json5::object_view(nv["floats"])) n.setFloat(keyOf(key), static_cast<float>(requireNumber(value, std::string("floats.") + key)));
         // Absent means none, like tags, so a restored snapshot drops parameter tags added since.
@@ -690,6 +734,24 @@ void readNodeGraph(Node& n, const json5::value& nv) {
     loadGraphBody(*child, graph);
 }
 
+std::unique_ptr<Node> instantiateAsset(const std::string& type, const std::string& text);
+
+// The asset definitions the graph being loaded embeds, by type: their version and text.
+thread_local std::map<std::string, std::pair<int, std::string>> embeddedAssets;
+
+// An instance of an older version of an asset, to read a saved instance into before it is upgraded. It starts from that version's
+// defaults when the file embeds that version (the file leaves out a parameter at its default), else with no parameters.
+std::unique_ptr<Node> olderAssetInstance(const std::string& type, int version, int inputs) {
+    const auto found = embeddedAssets.find(type);
+    if (found != embeddedAssets.end() && found->second.first == version) {
+        try {
+            return instantiateAsset(type, found->second.second);
+        } catch (const std::runtime_error&) {
+        }
+    }
+    return std::make_unique<AssetNode>(type, inputs);
+}
+
 void loadNode(Network& net, const json5::value& nv, size_t index, std::vector<std::pair<NodeId, std::vector<NodeId>>>& wiring) {
     const std::string where = "node #" + std::to_string(index);
     if (!nv.is_object()) fail(where + " must be an object");
@@ -700,9 +762,11 @@ void loadNode(Network& net, const json5::value& nv, size_t index, std::vector<st
     try {
         net.addNodeWithId(id, type, name);
         Node& n = net.node(id);
-        const json5::array_view saved(nv["inputs"]);
+        json5::value savedInputs;
+        const bool hasInputs = member(nv, "inputs", savedInputs);
+        const json5::array_view saved(savedInputs);
         const std::string inputsWhere = "node '" + name + "' inputs";
-        if (!saved.is_valid()) fail(inputsWhere + " must be an array of ids");
+        if (hasInputs && !saved.is_valid()) fail(inputsWhere + " must be an array of ids");
         std::vector<NodeId> inputs;
         for (size_t i = 0; i < saved.size(); ++i) inputs.push_back(static_cast<NodeId>(requireNumber(saved[i], inputsWhere)));
 
@@ -710,11 +774,11 @@ void loadNode(Network& net, const json5::value& nv, size_t index, std::vector<st
         json5::value savedVersion;
         const int fromVersion = asset && member(nv, "assetVersion", savedVersion) ? static_cast<int>(requireNumber(savedVersion, "assetVersion")) : 1;
         if (asset && fromVersion != asset->version()) {
-            AssetNode old(type, static_cast<int>(inputs.size()));
-            readNodeBody(old, nv, true);
-            readNodeGraph(old, nv);
-            transferParameters(old, n);
-            AssetUpgrade upgrade{fromVersion, asset->version(), old, n, inputs};
+            const std::unique_ptr<Node> old = olderAssetInstance(type, fromVersion, static_cast<int>(inputs.size()));
+            readNodeBody(*old, nv, true);
+            readNodeGraph(*old, nv);
+            transferParameters(*old, n);
+            AssetUpgrade upgrade{fromVersion, asset->version(), *old, n, inputs};
             if (const AssetMigrationFn* hook = NodeRegistry::instance().assetMigration(type)) (*hook)(upgrade);
             inputs = std::move(upgrade.inputs);
             inputs.resize(static_cast<size_t>(n.inputCount()), invalidNodeId);
@@ -739,7 +803,11 @@ void loadGraphBody(Network& net, const json5::value& body) {
 
     net.clear();
     json5::value optional;
-    if (member(body, "fps", optional)) net.setFps(requireNumber(optional, "fps"));
+    if (member(body, "fps", optional)) {
+        net.setFps(requireNumber(optional, "fps"));
+    } else if (net.parent() != nullptr) {
+        net.setFps(net.parent()->fps());
+    }
 
     std::vector<std::pair<NodeId, std::vector<NodeId>>> wiring;
     for (size_t i = 0; i < nodes.size(); ++i) loadNode(net, nodes[i], i, wiring);
@@ -780,6 +848,7 @@ void registerEmbeddedAssets(const json5::value& root) {
     if (!list.is_valid()) fail("assets must be an array");
     for (const json5::value& def : list) {
         const std::string type = requireStringMember(def, "type", "asset type");
+        embeddedAssets.emplace(type, std::make_pair(assetVersionOf(def), dumpValue(def)));
         const NodeRegistry& registry = NodeRegistry::instance();
         if (registry.assetText(type) && assetVersionOf(def) <= registry.assetVersion(type)) continue;  // registered wins unless the file's copy is newer
         registerAssetValue(def, dumpValue(def));
@@ -788,6 +857,7 @@ void registerEmbeddedAssets(const json5::value& root) {
 
 void loadFromValue(Network& net, const json5::value& root) {
     lastWarnings.clear();
+    embeddedAssets.clear();
     if (!root.is_object()) fail("the root must be an object");
     if (requireStringMember(root, "format", "format") != graphFormat) fail("not a jitnodes graph (format is not 'jitnodes')");
     const int version = static_cast<int>(requireNumberMember(root, "version", "version"));
@@ -844,28 +914,21 @@ void registerAssetValue(const json5::value& def, const std::string& text, bool c
 
 }  // namespace
 
-json5::value saveNetworkValue(json5::builder& b, const Network& net, bool includeTime, bool compact) {
+json5::value saveNetworkValue(json5::builder& b, const Network& net, bool includeTime) {
     b.push_object();
     b["format"] = b.new_string(graphFormat);
     b["version"] = json5::value(formatVersion);
     std::set<std::string> assets;
     collectAssets(net, assets);
     if (!assets.empty()) b["assets"] = writeAssets(b, assets);
-    skipDefaults = compact;
-    try {
-        writeGraphFields(b, net, includeTime);
-    } catch (...) {
-        skipDefaults = false;
-        throw;
-    }
-    skipDefaults = false;
+    writeGraphFields(b, net, includeTime);
     return b.pop();
 }
 
 std::string saveNetwork(const Network& net, bool includeTime, bool compact) {
     json5::document doc;
     json5::builder b(doc);
-    saveNetworkValue(b, net, includeTime, compact);
+    saveNetworkValue(b, net, includeTime);
     return dump(doc, compact);
 }
 
@@ -1324,9 +1387,11 @@ std::string clipsToText(const std::vector<NodeClip>& clips) {
         b.push_object();
         b["type"] = b.new_string(clip.type);
         b["name"] = b.new_string(clip.name);
-        b.push_array();
-        for (const std::string& name : clip.inputNames) b += b.new_string(name);
-        b["inputs"] = b.pop();
+        if (!clip.inputNames.empty()) {
+            b.push_array();
+            for (const std::string& name : clip.inputNames) b += b.new_string(name);
+            b["inputs"] = b.pop();
+        }
         b["body"] = copyValue(b, body);
         b += b.pop();
     }
@@ -1350,8 +1415,10 @@ std::vector<NodeClip> clipsFromText(const std::string& text) {
         clip.type = requireStringMember(nv, "type", "clip type");
         clip.name = requireStringMember(nv, "name", "clip name");
         json5::value inputs, body;
-        if (!member(nv, "inputs", inputs) || !inputs.is_array()) fail("a clipped node needs an inputs array");
-        for (const json5::value& in : json5::array_view(inputs)) clip.inputNames.push_back(requireString(in, "a clip input"));
+        if (member(nv, "inputs", inputs)) {
+            if (!inputs.is_array()) fail("a clipped node's inputs must be an array");
+            for (const json5::value& in : json5::array_view(inputs)) clip.inputNames.push_back(requireString(in, "a clip input"));
+        }
         if (!member(nv, "body", body) || !body.is_object()) fail("a clipped node needs a body object");
         clip.text = std::make_shared<const std::string>(dumpValue(body));
         clips.push_back(std::move(clip));

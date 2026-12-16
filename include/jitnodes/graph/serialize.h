@@ -19,7 +19,8 @@ namespace jitnodes {
 // values, expressions, keyframes, spare parameters, wiring, the display node, fps and (optionally) the
 // playhead are saved, and subnets store their child graph inline. Cooked geometry and caches are not
 // saved. Asset definitions used by the graph are embedded so the file is self-contained.
-// compact writes one line without indentation, for graphs embedded in other files.
+// The text is laid out by tidyJson5 (core/tidyJson.h), and a parameter at its type's default and empty sections are left out. compact
+// writes one line without indentation instead, for fingerprints and copies the machine reads.
 std::string saveNetwork(const Network& net, bool includeTime = true, bool compact = false);
 
 // Replaces the contents of net. Throws std::runtime_error describing the problem (with the node

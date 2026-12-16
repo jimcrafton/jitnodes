@@ -347,10 +347,14 @@ between release, debug and sanitizer builds.
 
 ## Persistence, undo and clips
 
-**Graph files** (`graph/serialize.h`). `saveNetwork` writes strict JSON, `loadNetwork` accepts JSON5 (comments,
-trailing commas, unquoted keys). Floats are written as the shortest text that round-trips, so save, load, save is
-byte-identical. Cooked geometry is never saved. Loading is atomic (a scratch network is loaded first) and errors name
-the node. A file looks like this (`examples/graphs/wobble.json`):
+**Graph files** (`graph/serialize.h`). `saveNetwork` writes JSON5 laid out by `tidyJson5` (`core/tidyJson.h`: what
+fits in 120 columns on one line, each node's record on one line, long number and string arrays packed, two-space
+indent, unquoted keys); `loadNetwork` accepts any JSON5 (comments, trailing commas, quoted keys). A parameter at its
+node type's default (an asset's: its definition's), unless keyed or driven by an expression, and empty sections are
+left out; the reader starts each node from `NodeRegistry::create`, so changing a declared default changes the files
+that left it out. A subnet's `fps` is left out when it is its parent's. Floats are written at 9 significant digits, so
+save, load, save is byte-identical. Cooked geometry is never saved. Loading is atomic (a scratch network is loaded
+first) and errors name the node. A file looks like this (`examples/graphs/wobble.json`):
 
 ```json5
 {
@@ -369,12 +373,13 @@ the node. A file looks like this (`examples/graphs/wobble.json`):
 }
 ```
 
-Per node: `id` (preserved on load, so editors can keep references), `type`, `name`, `floats`, `strings`, optional
-`expressions`, `keyframes`, `spare`, `pos` (editor layout) and `inputs` (ids; `0` is an unconnected slot).
+Per node: `id` (preserved on load, so editors can keep references), `type`, `name`, and when they hold anything
+`floats`, `strings`, `expressions`, `keyframes`, `spare`, `pos` (editor layout) and `inputs` (ids; `0` is an
+unconnected slot; left out for a node without inputs).
 
-**Undo/redo** (`graph/history.h`). `History::commit(label)` records a `GraphSnapshot` (per node: its JSON text without
-wiring, type, name, spare names, input ids; plus display node and fps). Unchanged nodes share their text with the
-previous snapshot through `shared_ptr`, so 30 edits of a 60-node graph store about one graph plus 30 node texts.
+**Undo/redo** (`graph/history.h`). `History::commit(label)` records a `GraphSnapshot` (per node: a clone of its state
+without wiring, type, name, spare names, input ids; plus display node and fps). Unchanged nodes share their state with the
+previous snapshot through `shared_ptr`, so 30 edits of a 60-node graph store about one graph plus 30 node states.
 A subnet's contents are a child snapshot of their own; one that comes out the same as before keeps the previous child
 snapshot, a block of 64 ids whose entries all share their data with the previous snapshot keeps the previous block, and
 the list of asset instances is shared while it is the same. A snapshot made from a previous one does not walk a level: it
@@ -396,7 +401,7 @@ its 16-byte entries allocates each one apart on MSVC). An empty `merge` in a net
 intermediate state can contain a cycle). Every node not touched and not downstream of a touched one keeps its cooked
 result. The playhead and asset definitions are not part of the history.
 
-**Clips** (`copyNode`, `pasteNodes`, `clipsToText`, `clipsFromText`). A copied node is its JSON text plus the *names*
+**Clips** (`copyNode`, `pasteNodes`, `clipsToText`, `clipsFromText`). A copied node is its text (as in a file) plus the *names*
 of its inputs, so pasting reconnects by name and works across graphs and processes. `pasteNodes` pastes a set:
 wires and `old.param` expression references between the copied nodes follow their new names, and a failure removes
 the nodes already created. `clipsToText` wraps clips in a `format: "jitnodes-nodes"` document for the system clipboard.
