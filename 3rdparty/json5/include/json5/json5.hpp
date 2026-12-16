@@ -18,7 +18,7 @@ class value
 {
 public:
 	// Construct null value
-	value() noexcept = default;
+	value() noexcept : _data( type_null ) { }
 
 	// Construct null value
 	value( std::nullptr_t ) noexcept : _data( type_null ) { }
