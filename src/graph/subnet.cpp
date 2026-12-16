@@ -139,6 +139,8 @@ GeometryHandle SubnetNode::cookInner(const Network& outer, double time, const st
     std::vector<std::string> ramps;   // the followed texts, so a ramp that itself follows an outer one counts
     for (const std::string& name : spareRampNames()) ramps.push_back(rampText(name));
     if (refresh || !cooked_ || spare != lastSpare_ || ramps != lastSpareRamps_) inner.invalidateReferencesTo("parent");
+    // What a path that leaves the subnet reads can have changed whenever the subnet cooks (the change dirtied it through its references).
+    inner.invalidateOutwardReferences();
     lastSpare_ = std::move(spare);
     lastSpareRamps_ = std::move(ramps);
     cooked_ = true;

@@ -9,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -16,6 +17,7 @@
 
 #include "jitnodes/core/threadPool.h"
 #include "jitnodes/graph/node.h"
+#include "jitnodes/graph/paramPath.h"
 
 namespace jitnodes {
 
@@ -188,11 +190,19 @@ public:
     // A name no node of this network has: `base` itself, or its letters followed by the smallest free number.
     std::string uniqueName(const std::string& base) const;
     // Renames a node. Names are identifiers (letters, digits, underscore; not starting with a digit) and unique in the
-    // network. Expressions of this network that refer to `oldName.param` are rewritten; throws std::runtime_error otherwise.
+    // network. Expressions of this network that refer to `oldName.param`, and every parameter path in the whole graph that steps
+    // through the node, are rewritten; throws std::runtime_error otherwise.
     void renameNode(NodeId id, const std::string& newName);
     // Rewrites the `old.param` expression references of one node according to `renames` (old name to new name, applied
-    // together so that swapping names works).
+    // together so that swapping names works), and the parameter paths of the node and of the nodes inside it whose first name
+    // is looked up in this network.
     void rewriteReferences(NodeId id, const std::map<std::string, std::string>& renames);
+    // The node a parameter path leads to from node `from`: its network and id, or a null network when it leads nowhere.
+    std::pair<const Network*, NodeId> pathTarget(NodeId from, const ParamPath& path) const;
+    // The references of this network's nodes that leave it ("../name" and the like, see pathReference), with how many nodes hold each.
+    const std::map<std::string, int>& outwardReferences() const { return outward_; }
+    // Marks every node that reads a parameter outside this network dirty (the owning subnet does when it cooks).
+    void invalidateOutwardReferences();
 
     // Throws if the connection would create a cycle or the input index is out of range.
     void connect(NodeId from, NodeId to, int inputIndex = 0);
@@ -402,6 +412,24 @@ private:
     void evaluateParams(Node& n);
     float resolveSymbol(NodeId owner, const std::string& symbol);
     bool paramDependsOnTime(NodeId id, const std::string& name, std::set<std::pair<NodeId, std::string>>& visiting) const;
+    // A parameter read through a path is evaluated without writing anything (no resolved value, no evaluating_), so networks that cook
+    // on other threads can be read; the visits span networks so a cycle through several of them is found.
+    using PathVisits = std::set<std::tuple<const Network*, NodeId, std::string>>;
+    float quietParamValue(NodeId id, const std::string& name, double time, PathVisits& visiting) const;
+    float quietSymbol(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const;
+    bool paramFollowsTime(NodeId id, const std::string& name, PathVisits& visiting) const;
+    bool symbolFollowsTime(NodeId owner, const std::string& symbol, PathVisits& visiting) const;
+    float pathValue(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const;
+    struct PathStop {
+        const Network* network = nullptr;
+        NodeId id = invalidNodeId;   // invalidNodeId with a network: the top network itself, which no node holds
+    };
+    // The stops after each name of `path`, then the node it ends on; false when it leads nowhere.
+    bool walkPath(NodeId from, const ParamPath& path, std::vector<PathStop>& steps) const;
+    void rewriteSymbols(NodeId id, const std::map<std::string, std::string>& renames);
+    void rewritePathsTo(const Network& renamed, NodeId renamedId, const std::string& newName);
+    void rewritePathsInto(NodeId id, int depth, const std::map<std::string, std::string>& renames);
+    void countOutward(const std::set<std::string>& references, int delta);
 
     // Expressions are evaluated recursively; a longer chain of parameters that refer to each other is an error instead of a stack overflow.
     static constexpr size_t maxExpressionDepth = 400;
@@ -417,6 +445,7 @@ private:
     // Lazy (LazyContainer): most subnets leave all but names_ empty, and an empty standard map allocates.
     LazyContainer<std::unordered_map<NodeId, std::vector<NodeId>>> consumers_;
     LazyContainer<std::map<std::string, std::set<NodeId>>> referrers_;
+    LazyContainer<std::map<std::string, int>> outward_;
     std::unordered_map<std::string, NodeId> names_;
     mutable LazyContainer<std::map<std::string, size_t>> suffixHint_;  // uniqueName: every number below the hint is taken for that stem
     void forgetName(const std::string& name);

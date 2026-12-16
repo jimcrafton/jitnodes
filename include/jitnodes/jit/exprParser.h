@@ -47,7 +47,8 @@ struct WrangleParam {
 // With `declared` given, a list `| name [= value] [(min, max)], ... |` before the first assignment declares runtime parameters: each name
 // reads like a, b, c, d (it is appended to `declared` in order, and cannot be assigned). An item `name = ramp("...")` declares a ramp
 // (the text may be empty, `ramp()`, for a straight line, or `parent.<name>`), called as `name(x)`. Without `declared` (parameter expressions,
-// transform) a '|' is not part of the language.
+// transform) a '|' is not part of the language, and `ch("../circle2/radius")` reads the parameter a path names (graph/paramPath.h): it
+// becomes a channel named by the path as paramPathText writes it.
 KernelSpec parseWrangle(const std::string& source, const std::vector<std::string>& paramNames,
                         const std::map<std::string, float>& constants = {}, std::vector<WrangleParam>* declared = nullptr);
 

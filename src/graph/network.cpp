@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -72,6 +74,9 @@ void Network::setParent(Network* parent, NodeId owner) {
     if (parent_ != nullptr) {
         ownCompiler_.reset();
         pool_.reset();
+        if (!outward_.empty() && parent_->hasNode(owner_)) {
+            parent_->node(owner_).rebuildReferences();
+        }
     }
 }
 
@@ -176,12 +181,17 @@ void Network::clear() {
     timeAffectedValid_ = false;
     consumers_.clear();
     referrers_.clear();
+    const bool hadOutward = !outward_.empty();
+    outward_.clear();
     names_.clear();
     suffixHint_.clear();
     nextId_ = 1;
     if (!parent_) nextUid_ = 1;
     displayNode_ = invalidNodeId;
     evaluating_.clear();
+    if (hadOutward && parent_ != nullptr && parent_->hasNode(owner_)) {
+        parent_->node(owner_).rebuildReferences();
+    }
 }
 
 std::string Network::keyPrefix() const {
@@ -340,6 +350,11 @@ std::string renameReferences(const std::string& text, const std::map<std::string
         const char c = text[i];
         if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') {
             while (i < text.size() && (identifierChar(text[i]) || text[i] == '.')) out += text[i++];
+        } else if (c == '"') {
+            const size_t close = text.find('"', i + 1);
+            const size_t end = close == std::string::npos ? text.size() : close + 1;
+            out += text.substr(i, end - i);
+            i = end;
         } else if (identifierChar(c)) {
             size_t end = i;
             while (end < text.size() && identifierChar(text[end])) ++end;
@@ -357,6 +372,128 @@ std::string renameReferences(const std::string& text, const std::map<std::string
 }  // namespace
 
 void Network::rewriteReferences(NodeId id, const std::map<std::string, std::string>& renames) {
+    rewriteSymbols(id, renames);
+    rewritePathsInto(id, 0, renames);
+}
+
+namespace {
+
+// Each `ch("...")` path of `expression` handed to `edit`, which changes it and says whether it did; the expression with the changes.
+std::string editPaths(const std::string& expression, const std::function<bool(ParamPath&)>& edit) {
+    std::string out = expression;
+    const std::vector<PathSpan> spans = pathSpansIn(expression);
+    for (auto span = spans.rbegin(); span != spans.rend(); ++span) {
+        std::optional<ParamPath> path = parseParamPath(expression.substr(span->begin, span->end - span->begin));
+        if (path && edit(*path)) {
+            out.replace(span->begin, span->end - span->begin, paramPathText(*path));
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+void Network::rewritePathsInto(NodeId id, int depth, const std::map<std::string, std::string>& renames) {
+    Node& n = *slot(id).node;
+    for (const std::string& param : n.floatNames()) {
+        const std::string& expression = n.expression(param);
+        if (expression.empty()) {
+            continue;
+        }
+        const std::string rewritten = editPaths(expression, [&](ParamPath& path) {
+            if (path.up != depth + 1 || path.nodes.empty()) {
+                return false;
+            }
+            const auto it = renames.find(path.nodes.front());
+            if (it == renames.end()) {
+                return false;
+            }
+            path.nodes.front() = it->second;
+            return true;
+        });
+        if (rewritten != expression) {
+            n.setExpression(param, rewritten);
+        }
+    }
+    Network* child = n.isAssetInstance() ? nullptr : n.childNetwork();
+    if (child != nullptr) {
+        for (NodeId inner : child->nodeIds()) {
+            child->rewritePathsInto(inner, depth + 1, renames);
+        }
+    }
+}
+
+void Network::rewritePathsTo(const Network& renamed, NodeId renamedId, const std::string& newName) {
+    for (NodeId id : nodeIds()) {
+        Node& n = *slot(id).node;
+        for (const std::string& param : n.floatNames()) {
+            const std::string& expression = n.expression(param);
+            if (expression.empty()) {
+                continue;
+            }
+            const std::string rewritten = editPaths(expression, [&](ParamPath& path) {
+                std::vector<PathStop> steps;
+                walkPath(id, path, steps);
+                bool changed = false;
+                for (size_t i = 0; i < steps.size() && i < path.nodes.size(); ++i) {
+                    if (steps[i].network == &renamed && steps[i].id == renamedId) {
+                        path.nodes[i] = newName;
+                        changed = true;
+                    }
+                }
+                return changed;
+            });
+            if (rewritten != expression) {
+                n.setExpression(param, rewritten);
+            }
+        }
+        Network* child = n.isAssetInstance() ? nullptr : n.childNetwork();
+        if (child != nullptr) {
+            child->rewritePathsTo(renamed, renamedId, newName);
+        }
+    }
+}
+
+bool Network::walkPath(NodeId from, const ParamPath& path, std::vector<PathStop>& steps) const {
+    const Network* net = this;
+    NodeId at = from;
+    for (int i = 0; i < path.up; ++i) {
+        if (at == invalidNodeId) {
+            return false;
+        }
+        if (net->parent_ == nullptr) {
+            at = invalidNodeId;
+        } else {
+            at = net->owner_;
+            net = net->parent_;
+        }
+    }
+    for (const std::string& name : path.nodes) {
+        const Network* inside = at == invalidNodeId ? net : net->node(at).childNetwork();
+        if (inside == nullptr) {
+            return false;
+        }
+        const NodeId next = inside->findNode(name);
+        if (next == invalidNodeId) {
+            return false;
+        }
+        net = inside;
+        at = next;
+        steps.push_back({net, at});
+    }
+    steps.push_back({net, at});
+    return at != invalidNodeId;
+}
+
+std::pair<const Network*, NodeId> Network::pathTarget(NodeId from, const ParamPath& path) const {
+    std::vector<PathStop> steps;
+    if (!walkPath(from, path, steps)) {
+        return {nullptr, invalidNodeId};
+    }
+    return {steps.back().network, steps.back().id};
+}
+
+void Network::rewriteSymbols(NodeId id, const std::map<std::string, std::string>& renames) {
     Node& n = *slot(id).node;
     for (const std::string& param : n.floatNames()) {
         const std::string& expression = n.expression(param);
@@ -374,7 +511,19 @@ void Network::renameNode(NodeId id, const std::string& newName) {
     if (!valid) throw std::runtime_error("a node name uses letters, digits and underscores and does not start with a digit");
     if (findNode(newName) != invalidNodeId) throw std::runtime_error("a node named '" + newName + "' already exists");
     const std::map<std::string, std::string> renames{{target.name_, newName}};
-    for (auto& entry : slots_) rewriteReferences(entry.first, renames);
+    // A path that steps through the node is, at some network on the way up, a reference to the node or to the subnet that holds it.
+    bool referenced = false;
+    const Network* level = this;
+    NodeId at = id;
+    while (level != nullptr && !referenced) {
+        referenced = level->referrers_.count(level->node(at).name()) != 0;
+        at = level->owner_;
+        level = level->parent_;
+    }
+    if (referenced) {
+        root().rewritePathsTo(*this, id, newName);
+    }
+    for (auto& entry : slots_) rewriteSymbols(entry.first, renames);
     forgetName(target.name_);
     target.name_ = newName;
     target.touch();
@@ -516,7 +665,46 @@ void Network::removeEdge(NodeId from, NodeId to) {
     if (list.empty()) consumers_.erase(it);
 }
 
+void Network::countOutward(const std::set<std::string>& references, int delta) {
+    bool changed = false;
+    for (const std::string& reference : references) {
+        if (reference.compare(0, 3, "../") != 0) {
+            continue;
+        }
+        int& count = outward_[reference];
+        const bool before = count > 0;
+        count += delta;
+        if (count <= 0) {
+            outward_.erase(reference);
+        }
+        changed = changed || before != (count > 0);
+    }
+    if (outward_.empty()) {
+        outward_.clear();
+    }
+    if (changed && parent_ != nullptr && parent_->hasNode(owner_)) {
+        parent_->node(owner_).rebuildReferences();
+    }
+}
+
+void Network::invalidateOutwardReferences() {
+    if (outward_.empty()) {
+        return;
+    }
+    std::vector<NodeId> readers;
+    for (const auto& [name, ids] : referrers_) {
+        if (name.compare(0, 3, "../") == 0) {
+            readers.insert(readers.end(), ids.begin(), ids.end());
+        }
+    }
+    std::unordered_set<NodeId> seen;
+    for (NodeId id : readers) {
+        markDownstream(id, seen);
+    }
+}
+
 void Network::indexReferences(const Node& n, bool add) {
+    countOutward(n.referencedNodes_, add ? 1 : -1);
     for (const std::string& name : n.referencedNodes_) {
         if (add) {
             referrers_[name].insert(n.id_);
@@ -528,6 +716,12 @@ void Network::indexReferences(const Node& n, bool add) {
 }
 
 void Network::referencesChanged(NodeId id, const std::set<std::string>& before, const std::set<std::string>& after) {
+    std::set<std::string> gone;
+    std::set<std::string> added;
+    std::set_difference(before.begin(), before.end(), after.begin(), after.end(), std::inserter(gone, gone.end()));
+    std::set_difference(after.begin(), after.end(), before.begin(), before.end(), std::inserter(added, added.end()));
+    countOutward(gone, -1);
+    countOutward(added, 1);
     for (const std::string& name : before) {
         if (after.count(name)) continue;
         if (auto it = referrers_.find(name); it != referrers_.end()) {
@@ -554,7 +748,22 @@ bool Network::indexesConsistent() const {
     std::map<std::string, std::set<NodeId>> haveReferrers(referrers_.begin(), referrers_.end());
     std::unordered_map<std::string, NodeId> wantNames;
     for (const auto& [id, s] : slots_) wantNames[s.node->name()] = id;
-    return wantConsumers == haveConsumers && wantReferrers == haveReferrers && wantNames == names_;
+    std::map<std::string, int> wantOutward;
+    bool ownersHoldOutward = true;
+    for (const auto& [id, s] : slots_) {
+        for (const std::string& name : s.node->referencedNodes_) {
+            if (name.compare(0, 3, "../") == 0) {
+                ++wantOutward[name];
+            }
+        }
+        if (const Network* child = s.node->childNetwork()) {
+            for (const auto& [reference, count] : child->outwardReferences()) {
+                ownersHoldOutward = ownersHoldOutward && s.node->referencedNodes_.count(reference.substr(3)) != 0;
+            }
+        }
+    }
+    const std::map<std::string, int>& haveOutward = outward_;
+    return wantConsumers == haveConsumers && wantReferrers == haveReferrers && wantNames == names_ && wantOutward == haveOutward && ownersHoldOutward;
 }
 
 bool Network::setTime(double t) {
@@ -584,6 +793,10 @@ float Network::resolveSymbol(NodeId owner, const std::string& symbol) {
     if (symbol == "time") return static_cast<float>(time_);
     if (symbol == "frame") return static_cast<float>(time_ * fps_);
     if (symbol == "pi") return 3.14159265358979f;
+    if (isPathSymbol(symbol)) {
+        PathVisits visiting;
+        return pathValue(owner, symbol, time_, visiting);
+    }
     const size_t dot = symbol.find('.');
     if (dot != std::string::npos && symbol.compare(0, dot, "parent") == 0) {
         if (!parent_) throw std::runtime_error("'parent.' references are only valid inside a subnet");
@@ -647,6 +860,12 @@ bool Network::paramDependsOnTime(NodeId id, const std::string& name, std::set<st
     for (const std::string& symbol : p.expressionSpec().channels) {
         if (symbol == "time" || symbol == "frame") return true;
         if (symbol == "pi") continue;
+        if (isPathSymbol(symbol)) {
+            PathVisits pathVisiting;
+            pathVisiting.insert({this, id, name});
+            if (symbolFollowsTime(id, symbol, pathVisiting)) return true;
+            continue;
+        }
         const size_t dot = symbol.find('.');
         if (dot != std::string::npos && symbol.compare(0, dot, "parent") == 0) {
             const std::string param = symbol.substr(dot + 1);
@@ -663,6 +882,123 @@ bool Network::paramDependsOnTime(NodeId id, const std::string& name, std::set<st
         }
     }
     return false;
+}
+
+float Network::pathValue(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const {
+    const std::optional<ParamPath> path = parseParamPath(symbol);
+    std::vector<PathStop> steps;
+    if (!path || !walkPath(owner, *path, steps)) {
+        throw std::runtime_error("expression path '" + symbol + "' on " + node(owner).name() + " leads to no node");
+    }
+    const Network& target = *steps.back().network;
+    const NodeId id = steps.back().id;
+    if (!target.node(id).hasFloat(path->param)) {
+        throw std::runtime_error("expression path '" + symbol + "' on " + node(owner).name() + ": " + target.node(id).name() + " has no parameter '" +
+                                 path->param + "'");
+    }
+    return target.quietParamValue(id, path->param, time, visiting);
+}
+
+float Network::quietParamValue(NodeId id, const std::string& name, double time, PathVisits& visiting) const {
+    const Node& n = node(id);
+    const Node::FloatParam& p = n.floatParam(name);
+    if (!p.animated()) {
+        return p.value;
+    }
+    if (!p.keys().empty()) {
+        return evaluateKeyframes(p.keys(), time);
+    }
+    if (visiting.size() >= maxExpressionDepth || stackHeadroom() < minimumStackHeadroom) {
+        throw std::runtime_error("parameter expressions refer to each other too deeply at " + n.name() + "." + name);
+    }
+    const auto key = std::make_tuple(this, id, name);
+    if (!visiting.insert(key).second) {
+        throw std::runtime_error("parameter expression cycle at " + n.name() + "." + name);
+    }
+    const float value = evaluateScalar(p.expressionSpec(), [&](const std::string& s) { return quietSymbol(id, s, time, visiting); });
+    visiting.erase(key);
+    return value;
+}
+
+float Network::quietSymbol(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const {
+    if (symbol == "time") {
+        return static_cast<float>(time);
+    }
+    if (symbol == "frame") {
+        return static_cast<float>(time * fps_);
+    }
+    if (symbol == "pi") {
+        return 3.14159265358979f;
+    }
+    if (isPathSymbol(symbol)) {
+        return pathValue(owner, symbol, time, visiting);
+    }
+    const size_t dot = symbol.find('.');
+    if (dot != std::string::npos && symbol.compare(0, dot, "parent") == 0) {
+        if (!parent_) {
+            throw std::runtime_error("'parent.' references are only valid inside a subnet");
+        }
+        return parent_->quietParamValue(owner_, symbol.substr(dot + 1), time, visiting);
+    }
+    if (dot != std::string::npos) {
+        const NodeId target = findNode(symbol.substr(0, dot));
+        if (target == invalidNodeId) {
+            throw std::runtime_error("expression references unknown node '" + symbol.substr(0, dot) + "'");
+        }
+        return quietParamValue(target, symbol.substr(dot + 1), time, visiting);
+    }
+    if (!node(owner).hasFloat(symbol)) {
+        throw std::runtime_error("unknown symbol '" + symbol + "' in expression on " + node(owner).name());
+    }
+    return quietParamValue(owner, symbol, time, visiting);
+}
+
+bool Network::paramFollowsTime(NodeId id, const std::string& name, PathVisits& visiting) const {
+    const Node::FloatParam& p = node(id).floatParam(name);
+    if (!p.keys().empty()) {
+        return true;
+    }
+    if (p.expression().empty() || !visiting.insert(std::make_tuple(this, id, name)).second) {
+        return false;
+    }
+    if (visiting.size() > maxExpressionDepth || stackHeadroom() < minimumStackHeadroom) {
+        return true;
+    }
+    for (const std::string& symbol : p.expressionSpec().channels) {
+        if (symbolFollowsTime(id, symbol, visiting)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Network::symbolFollowsTime(NodeId owner, const std::string& symbol, PathVisits& visiting) const {
+    if (symbol == "time" || symbol == "frame") {
+        return true;
+    }
+    if (symbol == "pi") {
+        return false;
+    }
+    if (isPathSymbol(symbol)) {
+        const std::optional<ParamPath> path = parseParamPath(symbol);
+        std::vector<PathStop> steps;
+        if (!path || !walkPath(owner, *path, steps)) {
+            return false;
+        }
+        const Network& target = *steps.back().network;
+        return target.node(steps.back().id).hasFloat(path->param) && target.paramFollowsTime(steps.back().id, path->param, visiting);
+    }
+    const size_t dot = symbol.find('.');
+    if (dot != std::string::npos && symbol.compare(0, dot, "parent") == 0) {
+        const std::string param = symbol.substr(dot + 1);
+        return parent_ && parent_->node(owner_).hasFloat(param) && parent_->paramFollowsTime(owner_, param, visiting);
+    }
+    if (dot != std::string::npos) {
+        const NodeId target = findNode(symbol.substr(0, dot));
+        const std::string param = symbol.substr(dot + 1);
+        return target != invalidNodeId && node(target).hasFloat(param) && paramFollowsTime(target, param, visiting);
+    }
+    return node(owner).hasFloat(symbol) && paramFollowsTime(owner, symbol, visiting);
 }
 
 bool Network::dependsOnTime(NodeId id) const {

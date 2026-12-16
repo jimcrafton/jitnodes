@@ -28,6 +28,7 @@
 #include "jitnodes/graph/history.h"
 #include "jitnodes/graph/imageOut.h"
 #include "jitnodes/graph/network.h"
+#include "jitnodes/graph/paramPath.h"
 #include "jitnodes/graph/ramp.h"
 #include "jitnodes/graph/renderer.h"
 #include "jitnodes/graph/serialize.h"

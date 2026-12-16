@@ -3,9 +3,11 @@
 #include <cctype>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 #include "jitnodes/core/stackGuard.h"
+#include "jitnodes/graph/paramPath.h"
 #include "jitnodes/graph/ramp.h"
 
 namespace jitnodes {
@@ -404,6 +406,9 @@ private:
         }
         std::string name = identifier();
         if (name.empty()) fail(std::string("unexpected character '") + c + "'");
+        if (name == "ch" && declared_ == nullptr && accept("(")) {
+            return channelPath();
+        }
         if (accept("(")) return call(name);
         for (size_t i = 0; i < paramNames_.size(); ++i)
             if (paramNames_[i] == name) return spec_.graph.param(static_cast<int>(i));
@@ -425,6 +430,27 @@ private:
         int channel = spec_.channelIndex(name);
         auto it = current_.find(channel);
         return it != current_.end() ? it->second : spec_.graph.load(channel);
+    }
+
+    // The rest of `ch("path")`: the path, or the parameter's own name when it has no '/', becomes the symbol the expression reads.
+    int channelPath() {
+        if (!atStringLiteral()) {
+            fail("ch() takes a parameter path in quotes, such as ch(\"../circle2/radius\")");
+        }
+        const std::string text = stringLiteral();
+        expect(')');
+        const std::optional<ParamPath> path = parseParamPath(text);
+        if (!path) {
+            fail("'" + text + "' is not a parameter path; write ../node/param, ../param or param");
+        }
+        static const char* const reserved[] = {"time", "frame", "pi"};
+        for (const char* r : reserved) {
+            if (path->up == 0 && path->param == r) {
+                fail("'" + text + "' is not a parameter; read " + r + " by its name");
+            }
+        }
+        const int channel = spec_.channelIndex(paramPathText(*path));
+        return spec_.graph.load(channel);
     }
 
     int call(const std::string& fn) {

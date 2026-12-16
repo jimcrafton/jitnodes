@@ -134,7 +134,7 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
 - *Float parameters* have a stored base value and may instead be driven by **one** of an expression or a keyframe
   curve. `getFloat` returns the value resolved at the latest evaluation. Expressions reuse the wrangle language and IR,
   evaluated by the scalar interpreter with the symbols `time` (seconds), `frame` (`time * fps`), `pi`, the node's own
-  parameter names, `nodeName.param` for another node and `parent.param` inside a subnet. Keyframes support constant,
+  parameter names, `nodeName.param` for another node, `parent.param` inside a subnet and `ch("path")` (below). Keyframes support constant,
   linear, smoothstep and bezier segments (the mode belongs to the segment that starts at the key) and hold the first/last value
   outside their range. A bezier segment from a to b follows a's out handle and b's in handle: a slope (value per second) and an
   influence (how far the handle reaches, 0..1 of the segment), so retiming keys keeps the curve a function of time; a key's
@@ -143,6 +143,21 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
   (`graph/animation.h`). The handle fields are saved only when they differ from a new key's, so files without bezier keys
   are unchanged. Expressions and keyframes are the way to animate; the language is described in
   [wrangle.md](wrangle.md#parameter-expressions).
+- *Parameter paths* (`graph/paramPath.h`): `ch("../circle2/radius")` reads a parameter by a relative path, as in Houdini. From
+  the node holding the expression each leading `..` steps up to the subnet that holds the current network (at the top network,
+  to the network itself), each name steps down into the network of the node it stands on, and the last part is the parameter:
+  `radius` is the node's own, `../radius` its subnet's (as `parent.radius`), `../circle2/radius` a sibling's,
+  `../../B/circle1/radius` a node inside the subnet `B` beside the reader's own subnet. The parser makes the path one channel
+  (`paramPathText`); `ch()` is refused in wrangle code, and a malformed path when the expression is set. A path is read without
+  writing anything (`quietParamValue`, at the reader's time), so a network cooking on another thread can be read; a cycle through
+  several networks is found and refused. References: a path adds `pathReference` to `referencedNodes()` — the sibling's name or
+  `parent`, with one `../` in front per network it leaves. Each network counts its nodes' leaving entries (`outwardReferences()`), and
+  a subnet adds them, one `../` taken off, to its own references, so at the network where the path turns down the subnet that holds
+  the reader is a referrer of the node it reads: a change there dirties that subnet, and a subnet that cooks dirties the nodes inside
+  that read out of it (`invalidateOutwardReferences`, a little more than needed: any cook of the subnet does). Time dependence follows
+  paths (`paramFollowsTime`). `renameNode` rewrites every path in the graph that steps through the node by name (it walks the graph
+  only when a referrer index on the way up names the node or one of its subnets); `rewriteReferences`, which paste uses, also rewrites
+  the paths of the pasted nodes and of the nodes inside them whose first name is looked up in the network pasted into.
 - *String parameters* hold text (`code`, `class`, `type`, `group`, ...). They are not animatable.
 - *Spare parameters* are float parameters added at run time (promoted subnet parameters). They behave like declared
   ones and are saved with the node.

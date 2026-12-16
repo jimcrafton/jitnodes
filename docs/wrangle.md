@@ -498,7 +498,7 @@ a number. It uses the same parser, operators and functions as above, with these 
 |---|---|---|
 | Form | statements `name = expr;` | one expression (`sin(time) * 2`), no assignment, no semicolon |
 | Evaluated | per point, in the kernel | once per cook, on the CPU, in the scalar interpreter |
-| Names | attributes of the geometry, `a`-`d` | the node's own parameter names, `time`, `frame`, `pi`, `node.param`, `parent.param` |
+| Names | attributes of the geometry, `a`-`d` | the node's own parameter names, `time`, `frame`, `pi`, `node.param`, `parent.param`, `ch("path")` |
 | `pi` | not defined | 3.14159265 |
 | Math functions | JIT approximations | exact C library functions |
 | Comparisons | masks | a comparison as the *whole* expression gives 1 or 0; inside a larger expression the same mask rules apply |
@@ -510,6 +510,12 @@ Symbols:
 - `nodeName.param`: a parameter of another node of the same network, by the node's *name* (`line1.length * 0.5`).
   The reference is rewritten when the node is renamed.
 - `parent.param`: inside a subnet, a promoted parameter of the owning subnet node.
+- `ch("path")`: a parameter by a relative path, as in Houdini. `..` steps up to the subnet around the current network, a
+  name steps down into a node's network, the last part names the parameter: `ch("../circle2/radius")` (a sibling),
+  `ch("../radius")` (the subnet's, like `parent.radius`), `ch("../../B/circle1/radius")` (inside subnet `B`, beside this
+  node's own subnet), `ch("radius")` (the node's own). Renaming a node on the way rewrites the path; copies pasted together
+  read each other. Not available in wrangle code. A path that leads nowhere is an error when the node cooks:
+  `expression path '../../C/x/tx' on xf leads to no node`.
 
 Dependencies are tracked: editing the referenced parameter recooks the referencing node, and only expressions that
 mention `time` or `frame` (directly or through references) are re-evaluated when the playhead moves. An unknown

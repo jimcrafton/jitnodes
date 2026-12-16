@@ -11114,6 +11114,168 @@ TEST(imageOutRenderRangeStopsWhenAskedAndRefusesABadRange) {
     CHECK(refused);
 }
 
+// Two subnets A and B side by side, each line -> transform; A's transform reads B's through a path.
+struct PathRig {
+    Network net;
+    NodeId a = invalidNodeId, b = invalidNodeId, la = invalidNodeId, xa = invalidNodeId, lb = invalidNodeId, xb = invalidNodeId;
+    PathRig() {
+        a = net.addNode("subnet0", "A");
+        b = net.addNode("subnet0", "B");
+        Network& ia = inA();
+        la = ia.addNode("line", "la");
+        xa = ia.addNode("transform", "xa");
+        ia.connect(la, xa);
+        ia.setDisplayNode(xa);
+        Network& ib = inB();
+        lb = ib.addNode("line", "lb");
+        xb = ib.addNode("transform", "xb");
+        ib.connect(lb, xb);
+        ib.setDisplayNode(xb);
+        ib.node(xb).setFloat("tx", 3.0f);
+        ia.node(xa).setExpression("tx", "ch(\"../../B/xb/tx\") * 2");
+    }
+    Network& inA() { return subnetOf(net, a).network(); }
+    Network& inB() { return subnetOf(net, b).network(); }
+};
+
+TEST(paramPathsParseAndName) {
+    const std::optional<ParamPath> sibling = parseParamPath("../circle2/radius");
+    CHECK(sibling && sibling->up == 1 && sibling->nodes == std::vector<std::string>{"circle2"} && sibling->param == "radius");
+    CHECK(pathReference(*sibling) == "circle2" && paramPathText(*sibling) == "../circle2/radius");
+    CHECK(pathReference(*parseParamPath("../radius")) == "parent");
+    CHECK(pathReference(*parseParamPath("../../B/xb/tx")) == "../B");
+    CHECK(pathReference(*parseParamPath("../../../tx")) == "../../parent");
+    CHECK(pathReference(*parseParamPath("radius")).empty());
+    CHECK(parseParamPath("../P.x") && parseParamPath("../P.x")->param == "P.x");
+    for (const char* bad : {"", "a/b", "../", "../a//b", "../a/../b", "./a", "../1a/b", "../a/b c"}) {
+        CHECK(!parseParamPath(bad));
+    }
+    const std::string text = "ch(\"../a/x\") + ch ( \"y\" ) + \"ch(\\\"q\\\")\" + chx(\"z\")";
+    const std::vector<PathSpan> spans = pathSpansIn(text);
+    CHECK(spans.size() == 2 && text.substr(spans[0].begin, spans[0].end - spans[0].begin) == "../a/x" &&
+          text.substr(spans[1].begin, spans[1].end - spans[1].begin) == "y");
+}
+
+TEST(pathExpressionsAreRefusedWhenMalformedAndInWrangles) {
+    Network net;
+    const NodeId xf = net.addNode("transform", "xf");
+    CHECK(throwsRuntimeError([&] { net.node(xf).setExpression("tx", "ch(\"a/b\")"); }));
+    CHECK(throwsRuntimeError([&] { net.node(xf).setExpression("tx", "ch(\"../a//b\")"); }));
+    CHECK(throwsRuntimeError([&] { net.node(xf).setExpression("tx", "ch(\"time\")"); }));
+    CHECK(throwsRuntimeError([&] { net.node(xf).setExpression("tx", "ch(tx)"); }));
+    std::vector<WrangleParam> declared;
+    CHECK(throwsRuntimeError([&] { parseWrangle("x = ch(\"../a/b\");", {}, {}, &declared); }));
+    net.node(xf).setExpression("ty", "ch(\"tx\") + 1");
+    net.node(xf).setFloat("tx", 4.0f);
+    CHECK_NEAR(net.paramValue(xf, "ty"), 5.0f);
+    CHECK(net.node(xf).referencedNodes().empty());
+}
+
+TEST(pathsReadParametersOfSiblingsAndOfOtherSubnets) {
+    PathRig rig;
+    CHECK(rig.inA().node(rig.xa).referencedNodes() == std::set<std::string>{"../B"});
+    CHECK(rig.inA().outwardReferences().size() == 1 && rig.inA().outwardReferences().at("../B") == 1);
+    CHECK(rig.net.node(rig.a).referencedNodes() == std::set<std::string>{"B"});
+    CHECK(rig.net.indexesConsistent() && rig.inA().indexesConsistent());
+    CHECK_NEAR(rig.net.cook(rig.a)->x()[0], 6.0f);
+
+    rig.net.cook(rig.b);
+    rig.inB().node(rig.xb).setFloat("tx", 5.0f);
+    CHECK(rig.net.node(rig.a).dirty());
+    CHECK_NEAR(rig.net.cook(rig.a)->x()[0], 10.0f);
+
+    rig.inA().node(rig.xa).setExpression("ty", "ch(\"../la/length\")");
+    CHECK(rig.inA().node(rig.xa).referencedNodes().count("la") == 1);
+    rig.net.cook(rig.a);
+    rig.inA().node(rig.la).setFloat("length", 7.0f);
+    CHECK_NEAR(rig.net.cook(rig.a)->y()[0], 7.0f);
+
+    rig.inA().node(rig.xa).setExpression("tx", "ch(\"../../C/xb/tx\")");
+    CHECK(throwsRuntimeError([&] { rig.net.cook(rig.a); }));
+    rig.inA().node(rig.xa).setExpression("tx", "ch(\"../../B/xb/nope\")");
+    CHECK(throwsRuntimeError([&] { rig.net.cook(rig.a); }));
+    rig.inA().node(rig.xa).setExpression("tx", "");
+    CHECK(rig.inA().outwardReferences().empty() && rig.net.node(rig.a).referencedNodes().empty());
+    CHECK(rig.net.indexesConsistent());
+}
+
+TEST(pathsFollowTimeAndRefuseCyclesAcrossNetworks) {
+    PathRig rig;
+    CHECK(!rig.net.dependsOnTime(rig.a));
+    rig.inB().node(rig.xb).setExpression("tx", "time");
+    CHECK(rig.inA().dependsOnTime(rig.xa) && rig.net.dependsOnTime(rig.a));
+    rig.net.setTime(2.0);
+    CHECK_NEAR(rig.net.cook(rig.a)->x()[0], 4.0f);
+    rig.net.setTime(3.0);
+    CHECK(rig.net.node(rig.a).dirty());
+    CHECK_NEAR(rig.net.cook(rig.a)->x()[0], 6.0f);
+
+    rig.inB().node(rig.xb).setExpression("tx", "ch(\"../../A/xa/tx\")");
+    CHECK(!rig.inA().dependsOnTime(rig.xa));
+    CHECK(throwsRuntimeError([&] { rig.net.cook(rig.a); }));
+}
+
+TEST(renamingANodeRewritesThePathsThatStepThroughIt) {
+    PathRig rig;
+    rig.inA().node(rig.xa).setExpression("ty", "ch(\"../la/length\") + la.length");
+    rig.net.renameNode(rig.b, "Bee");
+    CHECK(rig.inA().node(rig.xa).expression("tx") == "ch(\"../../Bee/xb/tx\") * 2");
+    rig.inB().renameNode(rig.xb, "xbee");
+    CHECK(rig.inA().node(rig.xa).expression("tx") == "ch(\"../../Bee/xbee/tx\") * 2");
+    rig.inA().renameNode(rig.la, "base");
+    CHECK(rig.inA().node(rig.xa).expression("ty") == "ch(\"../base/length\") + base.length");
+    rig.net.renameNode(rig.a, "Ay");
+    CHECK(rig.inA().node(rig.xa).expression("tx") == "ch(\"../../Bee/xbee/tx\") * 2");
+    CHECK(rig.net.node(rig.a).referencedNodes() == std::set<std::string>{"Bee"});
+    CHECK(rig.net.indexesConsistent() && rig.inA().indexesConsistent());
+    CHECK_NEAR(rig.net.cook(rig.a)->x()[0], 6.0f);
+}
+
+TEST(pastingNodesPointsTheirPathsAtTheCopies) {
+    PathRig rig;
+    const std::vector<NodeId> both = pasteNodes(rig.net, clipsFromText(clipsToText({copyNode(rig.net, rig.a), copyNode(rig.net, rig.b)})));
+    const std::string copyOfB = rig.net.node(both[1]).name();
+    CHECK(copyOfB != "B");
+    Network& copyInA = subnetOf(rig.net, both[0]).network();
+    CHECK(copyInA.node(copyInA.findNode("xa")).expression("tx") == "ch(\"../../" + copyOfB + "/xb/tx\") * 2");
+    CHECK(rig.net.node(both[0]).referencedNodes() == std::set<std::string>{copyOfB});
+    CHECK(rig.net.indexesConsistent());
+
+    const NodeId alone = pasteNodes(rig.net, {copyNode(rig.net, rig.a)}).front();
+    Network& aloneIn = subnetOf(rig.net, alone).network();
+    CHECK(aloneIn.node(aloneIn.findNode("xa")).expression("tx") == "ch(\"../../B/xb/tx\") * 2");
+
+    Network flat;
+    const NodeId one = flat.addNode("transform", "one");
+    const NodeId two = flat.addNode("transform", "two");
+    flat.node(one).setExpression("tx", "ch(\"../two/ty\")");
+    const std::vector<NodeId> pair = pasteNodes(flat, {copyNode(flat, one), copyNode(flat, two)});
+    CHECK(flat.node(pair[0]).expression("tx") == "ch(\"../" + flat.node(pair[1]).name() + "/ty\")");
+    flat.node(pair[1]).setFloat("ty", 8.0f);
+    CHECK_NEAR(flat.paramValue(pair[0], "tx"), 8.0f);
+}
+
+TEST(pathReferencesSurviveSnapshotsAndFiles) {
+    PathRig rig;
+    rig.inA().node(rig.xa).setExpression("tx", "");
+    const GraphSnapshot before = snapshotNetwork(rig.net);
+    rig.inA().node(rig.xa).setExpression("tx", "ch(\"../../B/xb/tx\") * 2");
+    const GraphSnapshot after = snapshotNetwork(rig.net, &before);
+    restoreSnapshot(rig.net, before, &after);
+    CHECK(rig.net.node(rig.a).referencedNodes().empty() && rig.inA().outwardReferences().empty());
+    restoreSnapshot(rig.net, after, &before);
+    CHECK(rig.net.node(rig.a).referencedNodes() == std::set<std::string>{"B"});
+    CHECK(rig.net.indexesConsistent() && rig.inA().indexesConsistent());
+
+    Network loaded;
+    loadNetwork(loaded, saveNetwork(rig.net));
+    CHECK(loaded.node(rig.a).referencedNodes() == std::set<std::string>{"B"});
+    CHECK(loaded.indexesConsistent());
+    CHECK_NEAR(loaded.cook(rig.a)->x()[0], 6.0f);
+    subnetOf(loaded, rig.b).network().node(rig.xb).setFloat("tx", 1.0f);
+    CHECK_NEAR(loaded.cook(rig.a)->x()[0], 2.0f);
+}
+
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).

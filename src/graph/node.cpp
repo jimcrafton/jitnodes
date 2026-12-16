@@ -4,11 +4,13 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <variant>
 
 #include "jitnodes/graph/network.h"
 #include "jitnodes/jit/exprParser.h"
+#include "jitnodes/graph/paramPath.h"
 
 namespace jitnodes {
 
@@ -415,8 +417,22 @@ void Node::rebuildReferences() {
     referencedNodes_.clear();
     for (const auto& [paramName, p] : floats_) {
         for (const std::string& symbol : p.expressionSpec().channels) {
+            if (isPathSymbol(symbol)) {
+                const std::optional<ParamPath> path = parseParamPath(symbol);
+                const std::string reference = path ? pathReference(*path) : std::string();
+                if (!reference.empty()) {
+                    referencedNodes_.insert(reference);
+                }
+                continue;
+            }
             const size_t dot = symbol.find('.');
             if (dot != std::string::npos) referencedNodes_.insert(symbol.substr(0, dot));
+        }
+    }
+    // A path inside a subnet that leaves its network is, to the network around the subnet, a reference of the subnet node.
+    if (const Network* child = childNetwork()) {
+        for (const auto& [reference, count] : child->outwardReferences()) {
+            referencedNodes_.insert(reference.substr(3));
         }
     }
     for (const std::string& ramp : rampParams_) {
