@@ -1318,16 +1318,16 @@ private:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerParticleNodes() {
-    add<ParticlesNode>("particles");
-    add<BoidsNode>("boids");
-    add<SpringsNode>("springs");
+    add<ParticlesNode>("particles", "Particle simulation of the input points under forces over time");
+    add<BoidsNode>("boids", "Flocking simulation: separation, alignment, cohesion, goal and obstacles");
+    add<SpringsNode>("springs", "Ropes, cloth and soft bodies: primitives joined by springs over time");
 }
 
 }  // namespace jitnodes

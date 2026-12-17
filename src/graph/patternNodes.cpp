@@ -767,22 +767,22 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerPatternNodes() {
-    add<RelaxNode>("relax");
-    add<AttribBlurNode>("attribBlur");
-    add<WaveNode>("wave");
-    add<OscillatorNode>("oscillator");
-    add<RemapNode>("remap");
-    add<AttractorNode>("attractor");
-    add<FlowNode>("flow");
-    add<VoronoiNode>("voronoi");
-    add<LloydNode>("lloyd");
+    add<RelaxNode>("relax", "Push close points apart for even spacing");
+    add<AttribBlurNode>("attribBlur", "Average an attribute over the points within a radius");
+    add<WaveNode>("wave", "Travelling sine wave into an attribute, optionally displacing points");
+    add<OscillatorNode>("oscillator", "Attribute that follows a waveform of time or a point attribute");
+    add<RemapNode>("remap", "Map a float attribute through a ramp into an output range");
+    add<AttractorNode>("attractor", "Iterate points through a chaotic 2D map such as Clifford");
+    add<FlowNode>("flow", "Trace each point through a noise vector field as a polyline");
+    add<VoronoiNode>("voronoi", "Voronoi cell polygon around every input point");
+    add<LloydNode>("lloyd", "Move points towards their Voronoi cell centroids for even spread");
 }
 
 }  // namespace jitnodes

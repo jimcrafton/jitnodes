@@ -587,17 +587,17 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerCurveNodes() {
-    add<LsystemNode>("lsystem");
-    add<CurveSampleNode>("curveSample");
-    add<RibbonNode>("ribbon");
-    add<TrailNode>("trail");
+    add<LsystemNode>("lsystem", "Branching lines drawn by an L-system from an axiom and rules");
+    add<CurveSampleNode>("curveSample", "Points along the curves with tangent, normal and attributes");
+    add<RibbonNode>("ribbon", "Give curves a width: outline, edge lines or rungs, with taper");
+    add<TrailNode>("trail", "A motion streak behind every point along its velocity");
 }
 
 }  // namespace jitnodes

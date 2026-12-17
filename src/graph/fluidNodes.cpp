@@ -349,12 +349,12 @@ private:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
-void registerFluidNodes() { add<FluidNode>("fluid"); }
+void registerFluidNodes() { add<FluidNode>("fluid", "Simulate the input points as a particle liquid over time"); }
 
 }  // namespace jitnodes

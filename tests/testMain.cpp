@@ -11563,6 +11563,46 @@ TEST(clipsLeaveOutDefaultsAndPasteIntoAnotherGraph) {
     expectSameGeometry(*from.cook(xf), *to.cook(pasted[1]));
 }
 
+TEST(everyBuiltInNodeTypeHasAOneLineDescription) {
+    const Network registers(1);
+    const NodeRegistry& registry = NodeRegistry::instance();
+    std::vector<std::string> missing;
+    size_t described = 0;
+    for (const std::string& type : registry.typeNames()) {
+        if (registry.assetText(type) != nullptr || type.rfind("test", 0) == 0 || type == "offsetX") {
+            continue;
+        }
+        const std::string text = registry.description(type);
+        if (text.empty() || text.find('\n') != std::string::npos || text.back() == '.') {
+            missing.push_back(type);
+        } else {
+            ++described;
+        }
+    }
+    for (const std::string& type : missing) {
+        std::printf("  no one-line description: %s\n", type.c_str());
+    }
+    CHECK(missing.empty());
+    CHECK(described >= 80);
+}
+
+TEST(anAssetTakesItsDescriptionFromItsDefinitionAndLosesItWhenRemoved) {
+    NodeRegistry& registry = NodeRegistry::instance();
+    registry.registerType("testDescribed", [] { return std::make_unique<OffsetXNode>(); }, "Move along x for the test");
+    CHECK(registry.description("testDescribed") == "Move along x for the test");
+    registry.registerType("testDescribed", [] { return std::make_unique<OffsetXNode>(); });
+    CHECK(registry.description("testDescribed").empty());
+    CHECK(registry.description("noSuchType").empty());
+
+    SubnetRig rig;
+    AssetDefinition definition = AssetDefinition::fromNode(rig.net, rig.sub, "describedAsset");
+    definition.description = "Two lines merged, for the test";
+    registerAsset(definition.toText());
+    CHECK(registry.description("describedAsset") == "Two lines merged, for the test");
+    CHECK(registry.unregisterAsset("describedAsset"));
+    CHECK(registry.description("describedAsset").empty());
+}
+
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).

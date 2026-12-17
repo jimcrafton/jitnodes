@@ -794,22 +794,22 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerShapeNodes() {
-    add<SmoothNode>("smooth");
-    add<OffsetNode>("offset");
-    add<SortNode>("sort");
-    add<JoinNode>("join");
-    add<BevelNode>("bevel");
-    add<PolarNode>("polar");
-    add<TwistNode>("twist");
-    add<PeakNode>("peak");
-    add<LatticeNode>("lattice");
+    add<SmoothNode>("smooth", "Smooth polylines, optionally without shrinking them");
+    add<OffsetNode>("offset", "Parallel copies of curves pushed sideways by a distance");
+    add<SortNode>("sort", "Reorder points or primitives by position, angle, size, attribute or random");
+    add<JoinNode>("join", "Join open curves whose ends meet, or all curves, into longer ones");
+    add<BevelNode>("bevel", "Chamfer or round the corners of polylines");
+    add<PolarNode>("polar", "Bend a flat layout around a centre, or unroll a ring");
+    add<TwistNode>("twist", "Swirl points about a centre by an angle that depends on distance");
+    add<PeakNode>("peak", "Push points along their normals, or away from a centre");
+    add<LatticeNode>("lattice", "Deform the geometry with a grid of moved control points");
 }
 
 }  // namespace jitnodes

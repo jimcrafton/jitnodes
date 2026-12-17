@@ -20,8 +20,8 @@ public:
 };
 
 template <class T, class... Args>
-void add(const char* typeName, Args... args) {
-    NodeRegistry::instance().registerType(typeName, [=] { return std::make_unique<T>(args...); });
+void add(const char* typeName, const char* description, Args... args) {
+    NodeRegistry::instance().registerType(typeName, [=] { return std::make_unique<T>(args...); }, description);
 }
 
 }  // namespace
@@ -181,12 +181,12 @@ bool AssetNode::floatMaximum(const std::string& name, float& value) const {
 }
 
 void registerSubnetNodes() {
-    add<SubnetInputNode>("subnetInput");
-    add<SubnetNode>("subnet0", std::string("subnet0"), 0);
-    add<SubnetNode>("subnet", std::string("subnet"), 1);
-    add<SubnetNode>("subnet2", std::string("subnet2"), 2);
-    add<SubnetNode>("subnet3", std::string("subnet3"), 3);
-    add<SubnetNode>("subnet4", std::string("subnet4"), 4);
+    add<SubnetInputNode>("subnetInput", "One of the inputs of the subnet it sits in, by index");
+    add<SubnetNode>("subnet0", "A network of its own with no inputs", std::string("subnet0"), 0);
+    add<SubnetNode>("subnet", "A network of its own with one input", std::string("subnet"), 1);
+    add<SubnetNode>("subnet2", "A network of its own with two inputs", std::string("subnet2"), 2);
+    add<SubnetNode>("subnet3", "A network of its own with three inputs", std::string("subnet3"), 3);
+    add<SubnetNode>("subnet4", "A network of its own with four inputs", std::string("subnet4"), 4);
 }
 
 }  // namespace jitnodes

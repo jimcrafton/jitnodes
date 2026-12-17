@@ -214,8 +214,8 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
@@ -380,11 +380,11 @@ void ImageOutNode::write(const RenderResult& image, const Settings& settings) {
 }
 
 void registerFileNodes() {
-    add<ImageOutNode>("imageOut");
-    add<GeometryNode>("geometry");
-    add<FileReadNode>("fileRead");
-    add<FileCacheNode>("fileCache");
-    add<FileTrailNode>("fileTrail");
+    add<ImageOutNode>("imageOut", "Write the input image to a file for a range of frames");
+    add<GeometryNode>("geometry", "Output geometry stored in the node, such as a drawn path");
+    add<FileReadNode>("fileRead", "Load geometry from a file, $F for the frame number");
+    add<FileCacheNode>("fileCache", "Save the input to a file or read it back instead");
+    add<FileTrailNode>("fileTrail", "Trails through each point's positions in earlier baked frames");
 }
 
 }  // namespace jitnodes

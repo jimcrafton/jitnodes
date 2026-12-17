@@ -140,7 +140,8 @@ private:
 }  // namespace
 
 void registerGasNodes() {
-    NodeRegistry::instance().registerType("gasField", [] { return std::make_unique<GasFieldNode>(); });
+    NodeRegistry::instance().registerType("gasField", [] { return std::make_unique<GasFieldNode>(); },
+                                          "2D smoke simulated on a grid, fed by the input points");
 }
 
 }  // namespace jitnodes

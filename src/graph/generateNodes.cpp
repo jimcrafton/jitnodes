@@ -252,15 +252,15 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerGenerateNodes() {
-    add<GenerateNode>("generate");
-    add<ScatterNode>("scatter");
+    add<GenerateNode>("generate", "Random points in a rectangle, disc or gaussian cloud");
+    add<ScatterNode>("scatter", "Random points inside shapes and along lines");
 }
 
 }  // namespace jitnodes

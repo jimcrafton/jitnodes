@@ -423,8 +423,12 @@ public:
     }
 };
 
-NodeRegistry::instance().registerType("offsetX", [] { return std::make_unique<OffsetXNode>(); });
+NodeRegistry::instance().registerType("offsetX", [] { return std::make_unique<OffsetXNode>(); }, "Move every point along x by an amount");
 ```
+
+The third argument is the type's one-line description (no trailing full stop), read back with `NodeRegistry::description(type)`:
+node browsers and Python help show it. Every built-in type has one (`everyBuiltInNodeTypeHasAOneLineDescription`); an asset takes
+its definition's `description` when it is registered, and `unregisterAsset` drops it.
 
 A node that can take part in **fusion** exposes its work as a `KernelSpec` and says it is point-wise. Its own `cook`
 runs the same kernel when it is not fused:

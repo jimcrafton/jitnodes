@@ -907,7 +907,9 @@ void registerAssetValue(const json5::value& def, const std::string& text, bool c
     std::map<std::string, std::string> renames;
     for (auto [from, to] : json5::object_view(def["renames"])) renames[std::string(from)] = requireString(to, std::string("renames.") + std::string(from));
     if (!commit) return;
-    registry.registerType(type, [type, shared = std::make_shared<const std::string>(text)] { return instantiateAsset(type, *shared); });
+    json5::value description;
+    registry.registerType(type, [type, shared = std::make_shared<const std::string>(text)] { return instantiateAsset(type, *shared); },
+                          member(def, "description", description) && description.is_string() ? std::string(description.get_c_str()) : std::string());
     registry.setAssetText(type, text, assetVersionOf(def));
     registry.setAssetRenames(type, std::move(renames));
 }

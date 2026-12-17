@@ -282,17 +282,17 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerFxNodes() {
-    add<NoiseNode>("noise");
-    add<WarpNode>("warp");
-    add<ColorRampNode>("colorRamp");
-    add<RenderNode>("render");
+    add<NoiseNode>("noise", "Store a fractal noise value on every point as an attribute");
+    add<WarpNode>("warp", "Displace points with noise or curl noise");
+    add<ColorRampNode>("colorRamp", "Colour points by mapping an attribute through a colour ramp");
+    add<RenderNode>("render", "Pass through, setting how the geometry is drawn as an image");
 }
 
 }  // namespace jitnodes

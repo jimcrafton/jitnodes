@@ -708,16 +708,16 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerGenerativeNodes() {
-    add<GrowNode>("grow");
-    add<StreamlinesNode>("streamlines");
-    add<ColonizeNode>("colonize");
+    add<GrowNode>("grow", "Differential growth: curves that buckle into folds over time");
+    add<StreamlinesNode>("streamlines", "Evenly spaced curves that follow a noise or point vector field");
+    add<ColonizeNode>("colonize", "Branches grown from root points towards attractor points");
 }
 
 }  // namespace jitnodes

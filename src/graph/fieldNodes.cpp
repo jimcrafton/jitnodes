@@ -194,12 +194,12 @@ private:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
-void registerFieldNodes() { add<ReactionDiffusionNode>("reactionDiffusion"); }
+void registerFieldNodes() { add<ReactionDiffusionNode>("reactionDiffusion", "Gray-Scott reaction-diffusion on a grid of points, over time"); }
 
 }  // namespace jitnodes

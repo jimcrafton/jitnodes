@@ -348,25 +348,25 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerTopologyNodes() {
-    add<CircleNode>("circle");
-    add<RectNode>("rect");
-    add<EllipseNode>("ellipse");
-    add<PolygonNode>("polygon");
-    add<StarNode>("star");
-    add<ResampleNode>("resample");
-    add<SubdivideNode>("subdivide");
-    add<FlattenNode>("flatten");
-    add<CopyToPointsNode>("copyToPoints");
-    add<BlastNode>("blast");
-    add<MirrorNode>("mirror");
-    add<ShapeTransformNode>("shapeTransform");
+    add<CircleNode>("circle", "Polygon circle of N points");
+    add<RectNode>("rect", "Rectangle: position, size, corner radius, rotation");
+    add<EllipseNode>("ellipse", "Ellipse of cubic curves: centre, radii, rotation");
+    add<PolygonNode>("polygon", "Regular polygon: sides, radius, corner radius");
+    add<StarNode>("star", "Star: points, outer and inner radius, corner radius");
+    add<ResampleNode>("resample", "Even point spacing along curves, by count or spacing");
+    add<SubdivideNode>("subdivide", "Add points between existing points, over several iterations");
+    add<FlattenNode>("flatten", "Turn cubic curves into polylines within a tolerance");
+    add<CopyToPointsNode>("copyToPoints", "Copy the first input onto every point of the second");
+    add<BlastNode>("blast", "Delete the points or primitives of a group, or keep only them");
+    add<MirrorNode>("mirror", "Mirror, rotate or kaleidoscope copies about a point");
+    add<ShapeTransformNode>("shapeTransform", "Move, rotate and scale only the shapes a binding names");
 }
 
 }  // namespace jitnodes

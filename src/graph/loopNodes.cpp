@@ -265,15 +265,15 @@ private:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerLoopNodes() {
-    add<ForeachNode>("foreach");
-    add<SolverNode>("solver");
+    add<ForeachNode>("foreach", "Run its network once per primitive, point or copy, or as feedback");
+    add<SolverNode>("solver", "Run its network step by step over time, feeding back each result");
 }
 
 }  // namespace jitnodes

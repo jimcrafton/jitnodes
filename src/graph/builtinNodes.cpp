@@ -317,21 +317,21 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerBuiltinNodes() {
-    add<LineNode>("line");
-    add<TransformNode>("transform");
-    add<WrangleNode>("wrangle");
-    add<MergeNode>("merge");
-    add<MixNode>("mix");
-    add<SwitchNode>("switch");
-    add<AttribCreateNode>("attribCreate");
-    add<NullNode>("null");
+    add<LineNode>("line", "A line of N points from one end to the other");
+    add<TransformNode>("transform", "Move, rotate, scale and skew the geometry");
+    add<WrangleNode>("wrangle", "Run expression code on every point or primitive");
+    add<MergeNode>("merge", "Combine all inputs into one geometry");
+    add<MixNode>("mix", "Sum the inputs' x channel point by point, as audio mixing");
+    add<SwitchNode>("switch", "Pass one of the inputs through, chosen by index");
+    add<AttribCreateNode>("attribCreate", "Add an attribute with one value to every element");
+    add<NullNode>("null", "Pass the input through unchanged: a named tap");
     registerTopologyNodes();
     registerGenerateNodes();
     registerFxNodes();

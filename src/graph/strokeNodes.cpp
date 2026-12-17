@@ -564,16 +564,17 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerStrokeNodes() {
-    add<PathMotionNode>("pathMotion");
-    add<StrokeCleanNode>("strokeClean");
-    add<CalligraphyNode>("calligraphy");    add<StrokeScatterNode>("strokeScatter");
+    add<PathMotionNode>("pathMotion", "Recompute a stroke's length, velocity, acceleration and heading attributes");
+    add<StrokeCleanNode>("strokeClean", "Simplify a stroke: drop crowded points and unwanted attributes");
+    add<CalligraphyNode>("calligraphy", "Sweep paths with a slanted oval nib into filled outlines");
+    add<StrokeScatterNode>("strokeScatter", "Scatter copies of artwork along paths: spacing, size, rotation");
 }
 
 }  // namespace jitnodes

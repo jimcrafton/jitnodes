@@ -46,7 +46,14 @@ public:
     using Creator = std::function<std::unique_ptr<Node>()>;
 
     static NodeRegistry& instance();
-    void registerType(const std::string& typeName, Creator creator);
+    // `description` is one line saying what the node does, for node browsers and Python help; an asset gives its definition's.
+    void registerType(const std::string& typeName, Creator creator, std::string description = {});
+    // The registered type's one-line description; empty when it has none or the type is unknown.
+    std::string description(const std::string& typeName) const {
+        auto it = descriptions_.find(typeName);
+        return it == descriptions_.end() ? std::string() : it->second;
+    }
+    void setDescription(const std::string& typeName, std::string description) { descriptions_[typeName] = std::move(description); }
     std::unique_ptr<Node> create(const std::string& typeName) const;
     std::vector<std::string> typeNames() const;
     bool has(const std::string& typeName) const { return creators_.count(typeName) != 0; }
@@ -96,6 +103,7 @@ public:
             return false;
         }
         creators_.erase(typeName);
+        descriptions_.erase(typeName);
         migrations_.erase(typeName);
         return true;
     }
@@ -124,6 +132,7 @@ private:
     };
 
     std::map<std::string, Creator> creators_;
+    std::map<std::string, std::string> descriptions_;
     std::map<std::string, Asset> assets_;
     std::map<std::string, AssetMigrationFn> migrations_;
     AssetMigrationFn fallbackMigration_;

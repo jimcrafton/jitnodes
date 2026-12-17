@@ -131,15 +131,15 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerStringNodes() {
-    add<AttribStringNode>("attribString");
-    add<GroupByStringNode>("groupByString");
+    add<AttribStringNode>("attribString", "Set a string attribute from a pattern, a group or int values");
+    add<GroupByStringNode>("groupByString", "Group points or primitives whose string attribute matches text");
 }
 
 }  // namespace jitnodes

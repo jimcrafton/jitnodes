@@ -501,21 +501,21 @@ public:
 };
 
 template <class T>
-void add(const char* typeName) {
-    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); });
+void add(const char* typeName, const char* description) {
+    NodeRegistry::instance().registerType(typeName, [] { return std::make_unique<T>(); }, description);
 }
 
 }  // namespace
 
 void registerAudioNodes() {
-    add<DelayNode>("delay");
-    add<BiquadNode>("biquad");
-    add<FirNode>("fir");
-    add<AdsrNode>("adsr");
-    add<VoicesNode>("voices");
-    add<SamplePlayerNode>("samplePlayer");
-    add<FbSinkNode>("fbSink");
-    add<FbSourceNode>("fbSource");
+    add<DelayNode>("delay", "Delay the audio signal by a number of samples");
+    add<BiquadNode>("biquad", "Biquad filter on the audio signal, coefficients b0 to a2");
+    add<FirNode>("fir", "FIR filter on the audio signal from a list of coefficients");
+    add<AdsrNode>("adsr", "Gate the audio signal with an ADSR envelope driven by notes");
+    add<VoicesNode>("voices", "Polyphonic oscillator voices played by notes, added to the signal");
+    add<SamplePlayerNode>("samplePlayer", "Play a named sample, with start, length and loop");
+    add<FbSinkNode>("fbSink", "Pass the audio through unchanged: a named feedback tap");
+    add<FbSourceNode>("fbSource", "Read the previous block of the named feedback tap");
 }
 
 }  // namespace jitnodes

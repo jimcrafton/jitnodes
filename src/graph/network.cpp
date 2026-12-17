@@ -24,8 +24,13 @@ NodeRegistry& NodeRegistry::instance() {
     return registry;
 }
 
-void NodeRegistry::registerType(const std::string& typeName, Creator creator) {
+void NodeRegistry::registerType(const std::string& typeName, Creator creator, std::string description) {
     creators_[typeName] = std::move(creator);
+    if (description.empty()) {
+        descriptions_.erase(typeName);
+    } else {
+        descriptions_[typeName] = std::move(description);
+    }
 }
 
 std::unique_ptr<Node> NodeRegistry::create(const std::string& typeName) const {
