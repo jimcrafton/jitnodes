@@ -257,8 +257,9 @@ struct Stopwatch {
 NodeId addLine(Network& net, size_t count, float length, float y) {
     NodeId id = net.addNode("line");
     net.node(id).setFloat("count", static_cast<float>(count));
-    net.node(id).setFloat("length", length);
-    net.node(id).setFloat("y", y);
+    net.node(id).setFloat("x2", length);
+    net.node(id).setFloat("y1", y);
+    net.node(id).setFloat("y2", y);
     return id;
 }
 

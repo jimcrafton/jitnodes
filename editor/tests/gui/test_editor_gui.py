@@ -416,7 +416,7 @@ class Parameters(EditorCase):
     def test_the_panel_lists_the_selected_nodes_parameters(self):
         self.add("addLine")
         self.assertGreater(self.app.find("param.count").w, 0)
-        self.assertGreater(self.app.find("param.length").w, 0)
+        self.assertGreater(self.app.find("param.x2").w, 0)
 
     def test_selecting_another_node_rebuilds_the_rows(self):
         self.add("addLine", "addTransform")

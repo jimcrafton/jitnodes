@@ -9,7 +9,7 @@
   fps: 24,
   display: 20,
   nodes: [
-    { id: 1, type: "line", name: "guide", floats: { count: 200, length: 14 }, inputs: [] },
+    { id: 1, type: "line", name: "guide", floats: { count: 200, x2: 14 }, inputs: [] },
     { id: 2, type: "wrangle", name: "bend", strings: { code: "t = x / 14; x = x - 7; y = 2.2 * sin(t * 5.2) + 0.5 * sin(t * 13 + 1);" }, inputs: [1] },
     { id: 3, type: "scatter", name: "seeds", floats: { count: 0, lineCount: 7000, spread: 0.7, seed: 3 }, inputs: [2] },
     { id: 9, type: "wrangle", name: "keepU", strings: { code: "pu = u;" }, inputs: [3] },

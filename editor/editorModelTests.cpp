@@ -420,8 +420,9 @@ TEST(cookKeepsTheDisplayGeometryAndFailureClearsIt) {
 TEST(viewportFitsTheGeometryAndKeepsYUp) {
     EditorModel m;
     const NodeId line = m.addNode("line");
-    m.network().node(line).setFloat("length", 10.0f);
-    m.network().node(line).setFloat("y", 2.0f);
+    m.network().node(line).setFloat("x2", 10.0f);
+    m.network().node(line).setFloat("y1", 2.0f);
+    m.network().node(line).setFloat("y2", 2.0f);
     m.addNode("transform");
     m.network().node(m.selected()).setFloat("sy", 1.0f);
     m.cook();

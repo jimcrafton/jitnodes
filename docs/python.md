@@ -191,7 +191,7 @@ wrangle = net.add_node("wrangle")
 out = net.add_node("null")
 
 line.count = 8                           # parameters read and write like attributes ...
-line["length"] = 7.0                     # ... or like items
+line["x2"] = 7.0                         # ... or like items
 wrangle.code = "x = x * 2;"
 line >> wrangle >> out                   # wire to input 0; returns the target, so it chains
 net.set_display_node(out)

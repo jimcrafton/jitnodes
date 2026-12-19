@@ -109,7 +109,7 @@ registerAsset(saveAsset(authoring, sub, "scaler", 1));           // or saveAsset
 Network net;
 NodeId line = net.addNode("line");
 net.node(line).setFloat("count", 5.0f);
-net.node(line).setFloat("length", 4.0f);
+net.node(line).setFloat("x2", 4.0f);
 NodeId a = net.addNode("scaler");
 net.node(a).setFloat("scale", 3.0f);
 net.connect(line, a);

@@ -52,7 +52,7 @@ bool selfCheck(EditorWindow& window, EditorModel& model) {
     ParameterPanel& panel = window.parameters();
     model.select(model.network().nodeIds().front());
     window.refresh();
-    expect(panel.rowCount() == 3 && panel.fieldOf("count") && panel.fieldOf("length"), "the panel lists the selected line's parameters");
+    expect(panel.rowCount() == 5 && panel.fieldOf("count") && panel.fieldOf("x2"), "the panel lists the selected line's parameters");
     model.select(model.network().nodeIds()[1]);
     window.refresh();
     expect(panel.rowCount() == 4 && panel.fieldOf("tx"), "selecting another node rebuilds the rows");

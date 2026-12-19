@@ -61,7 +61,7 @@
     },
 
     // Filaments: scatter walks an open curve; spread gives the streaks some width.
-    { id: 20, type: "line", name: "filLine", floats: { count: 60, length: 36 }, inputs: [], pos: [540, 60] },
+    { id: 20, type: "line", name: "filLine", floats: { count: 60, x2: 36 }, inputs: [], pos: [540, 60] },
     {
       id: 21, type: "wrangle", name: "filShape",
       strings: { code: "x = x - 18; y = 3.5 * sin(x * 0.28) + 1.5 * sin(x * 0.9 + 1) - 1;" },

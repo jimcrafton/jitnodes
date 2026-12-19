@@ -290,7 +290,7 @@ TEST(wrangleDeclaredParametersAreNodeParameters) {
     const NodeId line = net.addNode("line", "ln");
     const NodeId wr = net.addNode("wrangle", "wr");
     net.node(line).setFloat("count", 5.0f);
-    net.node(line).setFloat("length", 4.0f);
+    net.node(line).setFloat("x2", 4.0f);
     net.connect(line, wr);
     net.setDisplayNode(wr);
     Node& node = net.node(wr);
@@ -648,7 +648,7 @@ TEST(audioProgramFeedbackEchoesWithOneBlockOfLatency) {
     Network net;
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", static_cast<float>(block));
-    net.node(line).setFloat("length", static_cast<float>(block - 1));  // x[i] = i
+    net.node(line).setFloat("x2", static_cast<float>(block - 1));  // x[i] = i
     NodeId source = net.addNode("fbSource");
     net.node(source).setString("name", "echo");
     NodeId tail = net.addNode("wrangle");
@@ -760,7 +760,7 @@ struct Chain {
         xf2 = net.addNode("transform");
         out = net.addNode("null");
         net.node(line).setFloat("count", 21.0f);
-        net.node(line).setFloat("length", 20.0f);
+        net.node(line).setFloat("x2", 20.0f);
         net.node(xf1).setFloat("sx", 0.5f);
         net.node(xf1).setFloat("tx", -3.0f);
         net.node(wr).setString("code", "y = (x > a ? x * b : -x) + y; w = y * 0.5;");
@@ -1024,7 +1024,7 @@ TEST(resampleOpenLineKeepsEndpointsAndInterpolatesAttributes) {
     NodeId wr = net.addNode("wrangle");
     NodeId rs = net.addNode("resample");
     net.node(line).setFloat("count", 5.0f);
-    net.node(line).setFloat("length", 4.0f);
+    net.node(line).setFloat("x2", 4.0f);
     net.node(create).setString("name", "id");
     net.node(create).setString("type", "int");
     net.node(wr).setString("code", "w = x * 10; id = x;");
@@ -1256,7 +1256,7 @@ TEST(aNodeCloneHasTheSavedStateOfItsOriginalAndNothingElse) {
     net.connect(line, xf);
     Node& original = net.node(xf);
     original.setFloat("px", 3.0f);
-    original.setExpression("rot", "line.length * 2");
+    original.setExpression("rot", "line.x2 * 2");
     original.setKeyframes("sx", {{0.0, 1.0f, KeyInterp::linear}, {2.0, 3.0f, KeyInterp::linear}});
     original.setPosition(7.0f, 8.0f);
     original.setBypassed(true);
@@ -1269,7 +1269,7 @@ TEST(aNodeCloneHasTheSavedStateOfItsOriginalAndNothingElse) {
     std::unique_ptr<Node> copy = original.clone();
     CHECK(copy->typeName() == "transform" && copy->name() == "mover" && copy->inputCount() == original.inputCount());
     CHECK(copy->uid() == original.uid() && copy->id() == invalidNodeId);
-    CHECK(copy->baseFloat("px") == 3.0f && copy->expression("rot") == "line.length * 2");
+    CHECK(copy->baseFloat("px") == 3.0f && copy->expression("rot") == "line.x2 * 2");
     CHECK(copy->keyframes("sx").size() == 2 && copy->keyframes("sx")[1].value == 3.0f);
     CHECK(copy->hasPosition() && copy->posX() == 7.0f && copy->posY() == 8.0f);
     CHECK(copy->bypassed() && copy->hasTag("layer") && copy->hasParamTag("px", "unit:0.5"));
@@ -1293,7 +1293,7 @@ TEST(aNodeCloneHasTheSavedStateOfItsOriginalAndNothingElse) {
         changed->setKeyframes("sx", handles);
         CHECK(!changed->hasSameStateAs(original));   // a handle alone is a change (an undo step records it)
         changed = original.clone();
-        changed->setExpression("rot", "line.length * 3");
+        changed->setExpression("rot", "line.x2 * 3");
         CHECK(!changed->hasSameStateAs(original));
         changed = original.clone();
         changed->setPosition(7.0f, 9.0f);
@@ -1314,7 +1314,7 @@ TEST(aNodeCloneHasTheSavedStateOfItsOriginalAndNothingElse) {
     copy->setFloat("px", 9.0f);
     copy->setExpression("rot", "");
     copy->addTag("other");
-    CHECK(original.baseFloat("px") == 3.0f && original.expression("rot") == "line.length * 2" && !original.hasTag("other"));
+    CHECK(original.baseFloat("px") == 3.0f && original.expression("rot") == "line.x2 * 2" && !original.hasTag("other"));
 
     // the copy's expression was compiled with the original's: it works once the copy is put into a network
     Network other;
@@ -1322,7 +1322,7 @@ TEST(aNodeCloneHasTheSavedStateOfItsOriginalAndNothingElse) {
     const NodeId target = other.addNode("transform");
     other.connect(otherLine, target);
     other.node(target).copyStateFrom(original);
-    CHECK(other.node(target).expression("rot") == "line.length * 2" && other.node(target).uid() == original.uid());
+    CHECK(other.node(target).expression("rot") == "line.x2 * 2" && other.node(target).uid() == original.uid());
     CHECK(other.node(target).name() == "transform" + std::to_string(target));
     other.cook(target);
     CHECK(other.node(target).dirty() == false);
@@ -1384,7 +1384,7 @@ TEST(transformRotatesSkewsAndKeepsItsPivotFixed) {
     NodeId line = net.addNode("line");
     NodeId xf = net.addNode("transform");
     net.node(line).setFloat("count", 2.0f);
-    net.node(line).setFloat("length", 2.0f);        // points (0,0) and (2,0)
+    net.node(line).setFloat("x2", 2.0f);        // points (0,0) and (2,0)
     net.connect(line, xf);
 
     net.node(xf).setFloat("rot", 90.0f);
@@ -1409,7 +1409,7 @@ TEST(transformOffsetIsAppliedAfterTheValuesAndKeptEverywhere) {
     const NodeId line = net.addNode("line");
     const NodeId xf = net.addNode("transform", "mover");
     net.node(line).setFloat("count", 2.0f);
-    net.node(line).setFloat("length", 2.0f);        // points (0,0) and (2,0)
+    net.node(line).setFloat("x2", 2.0f);        // points (0,0) and (2,0)
     net.connect(line, xf);
     CHECK(net.node(xf).hasTransformOffset() && net.node(xf).transformOffset() == Matrix2D());
     CHECK(!net.node(line).hasTransformOffset());
@@ -1585,12 +1585,41 @@ TEST(shapeGeneratorNodesCookOneClosedCubicAndSayTheirLimits) {
     CHECK(net.cook(star)->pointCount() == 84);
 }
 
+TEST(lineRunsBetweenItsEndpointsWithCountPointsAtLeastTwo) {
+    Network net;
+    const NodeId line = net.addNode("line");
+    Node& node = net.node(line);
+    for (const char* name : {"x1", "y1", "x2", "y2"}) {
+        CHECK(node.hasParamTag(name, "quantity:length"));
+    }
+    CHECK(node.baseFloat("count") == 2.0f && !node.hasFloat("length") && !node.hasFloat("y"));
+    float value = -1.0f;
+    CHECK(node.floatMinimum("count", value) && value == 2.0f);
+
+    node.setFloat("x1", 1.0f);
+    node.setFloat("y1", 2.0f);
+    node.setFloat("x2", 7.0f);
+    node.setFloat("y2", -4.0f);
+    auto geo = net.cook(line);
+    CHECK(geo->pointCount() == 2 && geo->primitives().size() == 1 && !geo->primitives()[0].closed);
+    CHECK(geo->primitives()[0].kind == PrimKind::polyline && geo->shapes().size() == 1);
+    CHECK(geo->x()[0] == 1.0f && geo->y()[0] == 2.0f && geo->x()[1] == 7.0f && geo->y()[1] == -4.0f);
+
+    node.setFloat("count", 4.0f);
+    geo = net.cook(line);
+    CHECK(geo->pointCount() == 4);
+    CHECK_NEAR(geo->x()[1], 3.0f);
+    CHECK_NEAR(geo->y()[2], -2.0f);
+    node.setFloat("count", 0.0f);
+    CHECK(net.cook(line)->pointCount() == 2);   // never fewer than both ends
+}
+
 TEST(referencedNodesNameWhatExpressionsRead) {
     Network net;
     const NodeId line = net.addNode("line", "line1");
     const NodeId xf = net.addNode("transform", "mover");
     CHECK(net.node(xf).referencedNodes().empty());
-    net.node(xf).setExpression("tx", "line1.length * 2 + parent.amount");
+    net.node(xf).setExpression("tx", "line1.x2 * 2 + parent.amount");
     const std::set<std::string>& names = net.node(xf).referencedNodes();
     CHECK(names.size() == 2 && names.count("line1") == 1 && names.count("parent") == 1);
     net.node(xf).setExpression("tx", "");
@@ -1783,7 +1812,7 @@ TEST(aWrangleRampMatchesTheRampOnEveryInstructionSetAndWithoutTheJit) {
     Network net;
     const NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 101.0f);
-    net.node(line).setFloat("length", 1.0f);
+    net.node(line).setFloat("x2", 1.0f);
     const NodeId wrangle = net.addNode("wrangle");
     net.connect(line, wrangle);
     net.node(wrangle).setString("code", "| gain = 2, profile = ramp(\"0 0 smooth, 0.5 1 linear, 1 0.25\") |\nw = profile(x * 1.5 - 0.25) * gain;\nbad = profile(sqrt(0 - 1));");
@@ -1894,7 +1923,7 @@ TEST(subdivideOpenLineUsesCornerCutting) {
     NodeId line = net.addNode("line");
     NodeId sub = net.addNode("subdivide");
     net.node(line).setFloat("count", 3.0f);
-    net.node(line).setFloat("length", 2.0f);
+    net.node(line).setFloat("x2", 2.0f);
     net.connect(line, sub);
     auto geo = net.cook(sub);
     CHECK(geo->pointCount() == 4);
@@ -1908,9 +1937,9 @@ TEST(copyToPointsInstancesWithTransform) {
     NodeId targets = net.addNode("line");
     NodeId copy = net.addNode("copyToPoints");
     net.node(source).setFloat("count", 3.0f);
-    net.node(source).setFloat("length", 2.0f);
+    net.node(source).setFloat("x2", 2.0f);
     net.node(targets).setFloat("count", 4.0f);
-    net.node(targets).setFloat("length", 3.0f);
+    net.node(targets).setFloat("x2", 3.0f);
     net.connect(source, copy, 0);
     net.connect(targets, copy, 1);
     auto geo = net.cook(copy);
@@ -1934,9 +1963,9 @@ TEST(copyToPointsReadsTargetScaleAttribute) {
     NodeId wr = net.addNode("wrangle");
     NodeId copy = net.addNode("copyToPoints");
     net.node(source).setFloat("count", 2.0f);
-    net.node(source).setFloat("length", 1.0f);
+    net.node(source).setFloat("x2", 1.0f);
     net.node(targets).setFloat("count", 3.0f);
-    net.node(targets).setFloat("length", 10.0f);
+    net.node(targets).setFloat("x2", 10.0f);
     net.node(wr).setString("code", "scale = x * 0.1 + 1;");
     net.connect(targets, wr);
     net.connect(source, copy, 0);
@@ -1979,7 +2008,8 @@ TEST(blastDeletesPrimitivesWithTheirPoints) {
     NodeId blast = net.addNode("blast");
     net.node(l1).setFloat("count", 5.0f);
     net.node(l2).setFloat("count", 3.0f);
-    net.node(l2).setFloat("y", 7.0f);
+    net.node(l2).setFloat("y1", 7.0f);
+    net.node(l2).setFloat("y2", 7.0f);
     for (NodeId c : {c1, c2}) {
         net.node(c).setString("name", "group.drop");
         net.node(c).setString("class", "primitive");
@@ -2177,7 +2207,7 @@ TEST(expressionParametersFollowTime) {
     NodeId line = net.addNode("line");
     NodeId xf = net.addNode("transform");
     net.node(line).setFloat("count", 4.0f);
-    net.node(line).setFloat("length", 3.0f);
+    net.node(line).setFloat("x2", 3.0f);
     net.node(xf).setExpression("tx", "time * 2 + sin(pi / 2)");
     net.connect(line, xf);
 
@@ -2234,7 +2264,7 @@ TEST(setTimeFollowsAnimationAddedAndRemovedAfterwards) {
     NodeId line = net.addNode("line");
     NodeId xf = net.addNode("transform");
     net.node(line).setFloat("count", 2.0f);
-    net.node(line).setFloat("length", 1.0f);
+    net.node(line).setFloat("x2", 1.0f);
     net.connect(line, xf);
 
     CHECK(!net.setTime(1.0));                       // nothing animated: nothing affected (and the list is built empty)
@@ -2267,7 +2297,7 @@ TEST(keyframedParametersAnimateAndClear) {
     NodeId line = net.addNode("line");
     NodeId xf = net.addNode("transform");
     net.node(line).setFloat("count", 2.0f);
-    net.node(line).setFloat("length", 1.0f);
+    net.node(line).setFloat("x2", 1.0f);
     net.connect(line, xf);
     net.node(xf).setKeyframes("ty", {{0.0, 0.0f, KeyInterp::linear}, {2.0, 10.0f, KeyInterp::linear}});
     CHECK(net.node(xf).isAnimated("ty"));
@@ -2291,7 +2321,7 @@ TEST(expressionsReferenceOtherNodesAndPropagateChanges) {
     NodeId a = net.addNode("transform", "a");
     NodeId b = net.addNode("transform", "b");
     net.node(line).setFloat("count", 2.0f);
-    net.node(line).setFloat("length", 1.0f);
+    net.node(line).setFloat("x2", 1.0f);
     net.connect(line, a);
     net.connect(a, b);
     net.node(a).setFloat("tx", 2.0f);
@@ -2441,8 +2471,9 @@ struct Branches {
             NodeId xf = net.addNode("transform");
             NodeId wr = net.addNode("wrangle");
             net.node(line).setFloat("count", points + static_cast<float>(b));
-            net.node(line).setFloat("length", 10.0f);
-            net.node(line).setFloat("y", static_cast<float>(b));
+            net.node(line).setFloat("x2", 10.0f);
+            net.node(line).setFloat("y1", static_cast<float>(b));
+            net.node(line).setFloat("y2", static_cast<float>(b));
             net.node(xf).setFloat("sx", 1.0f + static_cast<float>(b));
             net.node(wr).setString("code", "y = y + x * a; w = sqrt(abs(x)) + b;");
             net.node(wr).setFloat("a", 0.5f);
@@ -2536,14 +2567,14 @@ struct Showcase {
         out = net.addNode("null", "out");
         net.removeNode(removed);
         net.node(line).setFloat("count", 17.0f);
-        net.node(line).setFloat("length", 0.123456789f);
+        net.node(line).setFloat("x2", 0.123456789f);
         net.node(create).setString("name", "id");
         net.node(create).setString("type", "int");
         net.node(create).setFloat("value", 3.0f);
         net.node(wr).setString("code", "y = y + id * a; w = sin(x * b);");
         net.node(wr).setKeyframes("a", {{0.0, 0.0f, KeyInterp::smooth}, {2.0, 1.0f / 3.0f, KeyInterp::constant}, {4.0, 0.1f, KeyInterp::linear}});
         net.node(wr).setFloat("b", 0.1f);
-        net.node(xf).setExpression("tx", "time * 2 + src.length");
+        net.node(xf).setExpression("tx", "time * 2 + src.x2");
         net.node(xf).setFloat("sy", 2.0f);
         net.connect(line, create);
         net.connect(create, wr);
@@ -2567,10 +2598,10 @@ TEST(saveAndLoadRoundTripPreservesGraphAndResults) {
     CHECK(loaded.displayNode() == original.out && loaded.time() == 0.75);
     CHECK(loaded.findNode("wr") == original.wr);
     CHECK(loaded.node(original.wr).baseFloat("b") == 0.1f);
-    CHECK(loaded.node(original.line).baseFloat("length") == 0.123456789f);
+    CHECK(loaded.node(original.line).baseFloat("x2") == 0.123456789f);
     CHECK(loaded.node(original.wr).keyframes("a").size() == 3);
     CHECK(loaded.node(original.wr).keyframes("a")[1].value == 1.0f / 3.0f);
-    CHECK(loaded.node(original.xf).expression("tx") == "time * 2 + src.length");
+    CHECK(loaded.node(original.xf).expression("tx") == "time * 2 + src.x2");
     CHECK(saveNetwork(loaded) == text);
 
     for (double t : {0.0, 1.25, 3.0}) {
@@ -2816,7 +2847,7 @@ TEST(networkResultsDoNotDependOnInstructionSet) {
         NodeId wr = net.addNode("wrangle");
         NodeId xf = net.addNode("transform");
         net.node(line).setFloat("count", 1001.0f);
-        net.node(line).setFloat("length", 30.0f);
+        net.node(line).setFloat("x2", 30.0f);
         net.node(wr).setString("code", "y = sin(x * 0.3) * a + cos(x) * 0.1; w = exp(-abs(x) * 0.05);");
         net.node(wr).setFloat("a", 2.0f);
         net.node(xf).setFloat("sx", 1.5f);
@@ -2863,7 +2894,7 @@ struct SubnetRig {
         sub = net.addNode("subnet", "sub");
         out = net.addNode("null", "out");
         net.node(line).setFloat("count", 3.0f);
-        net.node(line).setFloat("length", 2.0f);
+        net.node(line).setFloat("x2", 2.0f);
         Network& inner = subnetOf(net, sub).network();
         in = inner.addNode("subnetInput", "in");
         xf = inner.addNode("transform", "xf");
@@ -3234,7 +3265,7 @@ TEST(anEditDeepInsideNestedSubnetsReachesTheIncrementalSnapshotAndItsUndo) {
     CHECK(sameGraph(base, same));
     CHECK(same.nodes.at(outer).child == base.nodes.at(outer).child);
 
-    deep.node(line).setFloat("length", 42.0f);   // a value
+    deep.node(line).setFloat("x2", 42.0f);   // a value
     const GraphSnapshot valued = snapshotNetwork(net, &same);
     CHECK(!sameGraph(same, valued));
     deep.setDisplayNode(other);                  // the display node, which is no node edit
@@ -3245,7 +3276,7 @@ TEST(anEditDeepInsideNestedSubnetsReachesTheIncrementalSnapshotAndItsUndo) {
     CHECK(!sameGraph(shown, wired));
 
     restoreSnapshot(net, base, &wired);
-    CHECK(deep.node(line).getFloat("length") != 42.0f);
+    CHECK(deep.node(line).getFloat("x2") != 42.0f);
     CHECK(deep.displayNode() == line);
     CHECK(deep.inputOf(other, 0) == invalidNodeId);
     CHECK(sameGraph(snapshotNetwork(net), base));
@@ -3417,7 +3448,7 @@ TEST(subnetObjectTransformIsSavedOnlyWhenNotTheIdentity) {
     Network& inner = subnetOf(net, sub).network();
     const NodeId line = inner.addNode("line", "l");
     inner.node(line).setFloat("count", 3.0f);
-    inner.node(line).setFloat("length", 2.0f);
+    inner.node(line).setFloat("x2", 2.0f);
     inner.setDisplayNode(line);
     net.setDisplayNode(sub);
     const std::string plain = saveNetwork(net);
@@ -3874,6 +3905,7 @@ TEST(assetFilesRoundTripAndExamplesWork) {
     std::filesystem::remove(path);
     Network other(1);
     NodeId line = other.addNode("line");
+    other.node(line).setFloat("count", 100.0f);
     NodeId inst = other.addNode("wobbleAssetCopy");
     other.connect(line, inst);
     CHECK(other.cook(inst)->pointCount() == 100);
@@ -3886,7 +3918,7 @@ TEST(parallelSubnetBranchesMatchSingleThreadAndProfileNests) {
             NodeId line = net.addNode("line");
             NodeId sub = net.addNode("subnet", "sub" + std::to_string(b));
             net.node(line).setFloat("count", 70000.0f + static_cast<float>(b));
-            net.node(line).setFloat("length", 10.0f);
+            net.node(line).setFloat("x2", 10.0f);
             SubnetNode& sn = dynamic_cast<SubnetNode&>(net.node(sub));
             sn.addSpareFloat("k", static_cast<float>(b));
             Network& inner = sn.network();
@@ -4104,7 +4136,7 @@ TEST(fusionTruncatesIntegerAttributesBetweenNodesLikeUnfusedCooking) {
         net.compiler().setJitEnabled(jit);
         NodeId line = net.addNode("line");
         net.node(line).setFloat("count", 6.0f);
-        net.node(line).setFloat("length", 5.0f);
+        net.node(line).setFloat("x2", 5.0f);
         NodeId ac = net.addNode("attribCreate");
         net.node(ac).setString("name", "i");
         net.node(ac).setString("type", "int");
@@ -4139,8 +4171,9 @@ TEST(programsThatDifferOnlyInAttributeNamesDoNotShareAKernel) {
         net.setFusionEnabled(fusion);
         NodeId line = net.addNode("line");
         net.node(line).setFloat("count", 4.0f);
-        net.node(line).setFloat("length", 3.0f);
-        net.node(line).setFloat("y", 10.0f);
+        net.node(line).setFloat("x2", 3.0f);
+        net.node(line).setFloat("y1", 10.0f);
+        net.node(line).setFloat("y2", 10.0f);
         NodeId a = net.addNode("wrangle");
         net.node(a).setString("code", "x = x * 2;");
         NodeId b = net.addNode("wrangle");
@@ -4178,7 +4211,8 @@ TEST(mergeTakesAnyNumberOfInputsAndKeepsOneSpare) {
     for (int i = 0; i < 5; ++i) {
         NodeId line = net.addNode("line");
         net.node(line).setFloat("count", 10.0f);
-        net.node(line).setFloat("y", static_cast<float>(i));
+        net.node(line).setFloat("y1", static_cast<float>(i));
+        net.node(line).setFloat("y2", static_cast<float>(i));
         lines.push_back(line);
         net.connect(line, merge, i);
         CHECK(net.node(merge).inputCount() == i + 2);
@@ -4231,7 +4265,8 @@ TEST(mergeTreesFlattenIntoOneTask) {
         for (int i = 0; i < 4; ++i) {
             NodeId line = net.addNode("line");
             net.node(line).setFloat("count", 5000.0f + static_cast<float>(i));
-            net.node(line).setFloat("y", static_cast<float>(i));
+            net.node(line).setFloat("y1", static_cast<float>(i));
+        net.node(line).setFloat("y2", static_cast<float>(i));
             tails.push_back(line);
         }
         while (tails.size() > 1) {
@@ -4475,7 +4510,7 @@ TEST(undoRestoresStructureWiringAnimationAndSubnets) {
         saved.push_back(saveNetwork(net, false));
     };
 
-    net.node(rig.line).setExpression("length", "2 + time");
+    net.node(rig.line).setExpression("x2", "2 + time");
     step("expression");
     rig.inner().node(rig.xf).setFloat("tx", 7.0f);
     step("edit inside subnet");
@@ -4495,12 +4530,12 @@ TEST(undoRestoresStructureWiringAnimationAndSubnets) {
         CHECK(history.undo());
         CHECK(saveNetwork(net, false) == saved[i - 1]);
     }
-    CHECK(!net.node(rig.line).isAnimated("length"));
+    CHECK(!net.node(rig.line).isAnimated("x2"));
     for (size_t i = 1; i < saved.size(); ++i) {
         CHECK(history.redo());
         CHECK(saveNetwork(net, false) == saved[i]);
     }
-    CHECK(net.node(rig.line).isAnimated("length") && rig.inner().node(rig.xf).baseFloat("tx") == 7.0f);
+    CHECK(net.node(rig.line).isAnimated("x2") && rig.inner().node(rig.xf).baseFloat("tx") == 7.0f);
     CHECK_NEAR(net.cook(extra)->x()[2], 2.0f + 7.0f);
 
     net.node(rig.line).setFloat("count", 50.0f);
@@ -4801,7 +4836,7 @@ TEST(networkCooksAndCaches) {
     NodeId xf = net.addNode("transform", "xf");
     NodeId out = net.addNode("null", "out");
     net.node(line).setFloat("count", 16.0f);
-    net.node(line).setFloat("length", 15.0f);
+    net.node(line).setFloat("x2", 15.0f);
     net.connect(line, xf);
     net.connect(xf, out);
     net.setDisplayNode(out);
@@ -4974,7 +5009,8 @@ TEST(networkMergeAndWrangle) {
     NodeId wr = net.addNode("wrangle");
     net.node(l1).setFloat("count", 8.0f);
     net.node(l2).setFloat("count", 5.0f);
-    net.node(l2).setFloat("y", 3.0f);
+    net.node(l2).setFloat("y1", 3.0f);
+    net.node(l2).setFloat("y2", 3.0f);
     net.connect(l1, merge, 0);
     net.connect(l2, merge, 1);
     net.connect(merge, wr);
@@ -5072,7 +5108,7 @@ TEST(scatterFillsClosedShapesAndWalksOpenOnes) {
 
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 5.0f);
-    net.node(line).setFloat("length", 4.0f);
+    net.node(line).setFloat("x2", 4.0f);
     NodeId merge = net.addNode("merge");
     NodeId both = net.addNode("scatter");
     net.node(both).setFloat("count", 1000.0f);
@@ -5105,7 +5141,7 @@ TEST(scatterFillsClosedShapesAndWalksOpenOnes) {
 
     // An empty or degenerate shape gives no points.
     NodeId single = net.addNode("line");
-    net.node(single).setFloat("count", 1.0f);
+    net.node(single).setFloat("x2", 0.0f);   // both ends at one point
     NodeId none = net.addNode("scatter");
     net.connect(single, none);
     CHECK(net.cook(none)->pointCount() == 0);
@@ -5137,7 +5173,7 @@ TEST(noiseNodeProducesBoundedDeterministicFields) {
     Network net(2);
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 4000.0f);
-    net.node(line).setFloat("length", 400.0f);
+    net.node(line).setFloat("x2", 400.0f);
     NodeId noise = net.addNode("noise");
     net.connect(line, noise);
     net.node(noise).setString("name", "n");
@@ -5197,7 +5233,7 @@ TEST(colorRampMapsAnAttributeToColour) {
     Network net(1);
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 3.0f);
-    net.node(line).setFloat("length", 1.0f);
+    net.node(line).setFloat("x2", 1.0f);
     NodeId ramp = net.addNode("colorRamp");
     net.connect(line, ramp);
     net.node(ramp).setString("attribute", "x");
@@ -5389,7 +5425,7 @@ TEST(waveWritesASineAndCanDisplacePoints) {
     Network net(1);
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 3.0f);
-    net.node(line).setFloat("length", 2.0f);
+    net.node(line).setFloat("x2", 2.0f);
     NodeId wave = net.addNode("wave");
     net.connect(line, wave);
     net.node(wave).setFloat("wavelength", 4.0f);
@@ -5837,7 +5873,7 @@ TEST(particlesFollowAndCollideWithGuideCurves) {
     OneParticle p(5.0f, 0.5f);
     NodeId guide = p.net.addNode("line");
     p.net.node(guide).setFloat("count", 11.0f);
-    p.net.node(guide).setFloat("length", 10.0f);
+    p.net.node(guide).setFloat("x2", 10.0f);
     p.net.connect(guide, p.sim, 1);
     p.net.node(p.sim).setFloat("follow", 4.0f);
     p.net.node(p.sim).setFloat("followRadius", 1.0f);
@@ -5863,8 +5899,9 @@ TEST(particlesFollowAndCollideWithGuideCurves) {
     OneParticle f(5.0f, 0.0f);
     NodeId floor = f.net.addNode("line");
     f.net.node(floor).setFloat("count", 11.0f);
-    f.net.node(floor).setFloat("length", 10.0f);
-    f.net.node(floor).setFloat("y", -1.0f);
+    f.net.node(floor).setFloat("x2", 10.0f);
+    f.net.node(floor).setFloat("y1", -1.0f);
+    f.net.node(floor).setFloat("y2", -1.0f);
     f.net.connect(floor, f.sim, 1);
     f.net.node(f.sim).setFloat("gravityY", -10.0f);
     f.net.node(f.sim).setFloat("collide", 1.0f);
@@ -5884,8 +5921,9 @@ TEST(particlesFollowAndCollideWithGuideCurves) {
     OneParticle g(5.0f, 0.0f);
     NodeId floor2 = g.net.addNode("line");
     g.net.node(floor2).setFloat("count", 11.0f);
-    g.net.node(floor2).setFloat("length", 10.0f);
-    g.net.node(floor2).setFloat("y", -1.0f);
+    g.net.node(floor2).setFloat("x2", 10.0f);
+    g.net.node(floor2).setFloat("y1", -1.0f);
+    g.net.node(floor2).setFloat("y2", -1.0f);
     g.net.connect(floor2, g.sim, 1);
     for (const char* name : {"gravityY"}) g.net.node(g.sim).setFloat(name, -10.0f);
     g.net.node(g.sim).setFloat("collide", 1.0f);
@@ -5897,8 +5935,9 @@ TEST(particlesFollowAndCollideWithGuideCurves) {
     OneParticle h(5.0f, 0.0f);
     NodeId floor3 = h.net.addNode("line");
     h.net.node(floor3).setFloat("count", 11.0f);
-    h.net.node(floor3).setFloat("length", 10.0f);
-    h.net.node(floor3).setFloat("y", -1.0f);
+    h.net.node(floor3).setFloat("x2", 10.0f);
+    h.net.node(floor3).setFloat("y1", -1.0f);
+    h.net.node(floor3).setFloat("y2", -1.0f);
     h.net.connect(floor3, h.sim, 1);
     h.net.node(h.sim).setFloat("gravityY", -10.0f);
     h.net.node(h.sim).setFloat("collide", 1.0f);
@@ -6304,8 +6343,9 @@ TEST(fluidStaysAtRestSettlesInTheBoxAndIsDeterministic) {
         for (int row = 0; row < 8; ++row) {
             NodeId line = net.addNode("line");
             net.node(line).setFloat("count", 20.0f);
-            net.node(line).setFloat("length", 1.9f);
-            net.node(line).setFloat("y", 0.1f * static_cast<float>(row));
+            net.node(line).setFloat("x2", 1.9f);
+            net.node(line).setFloat("y1", 0.1f * static_cast<float>(row));
+            net.node(line).setFloat("y2", 0.1f * static_cast<float>(row));
             net.connect(line, merge, row);
         }
         fluid = net.addNode("fluid");
@@ -6799,8 +6839,9 @@ TEST(curveSampleSpacesPointsAlongCurvesWithFramesAndAttributes) {
     Network net(2);
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 11.0f);
-    net.node(line).setFloat("length", 10.0f);
-    net.node(line).setFloat("y", 3.0f);
+    net.node(line).setFloat("x2", 10.0f);
+    net.node(line).setFloat("y1", 3.0f);
+    net.node(line).setFloat("y2", 3.0f);
     NodeId wr = net.addNode("wrangle");
     net.connect(line, wr);
     net.node(wr).setString("code", "w = x * 2;");
@@ -6842,14 +6883,17 @@ TEST(curveSampleSpacesPointsAlongCurvesWithFramesAndAttributes) {
     other.connect(l2, w2);
     other.connect(w2, c2);
     other.node(l2).setFloat("count", 11.0f);
-    other.node(l2).setFloat("y", 3.0f);
+    other.node(l2).setFloat("y1", 3.0f);
+    other.node(l2).setFloat("y2", 3.0f);
     other.node(w2).setString("code", "w = x * 2;");
     other.node(c2).setFloat("count", 400.0f);
     other.node(c2).setFloat("random", 1.0f);
     CHECK(sameGeometry(*scattered, *other.cook(c2)));
 
-    net.node(line).setFloat("count", 1.0f);
-    CHECK(net.cook(cs)->pointCount() == 0);  // nothing to sample on a single point
+    net.node(line).setFloat("x2", 0.0f);
+    net.node(line).setFloat("y1", 0.0f);
+    net.node(line).setFloat("y2", 0.0f);
+    CHECK(net.cook(cs)->pointCount() == 0);  // nothing to sample on a line of no length
 }
 
 TEST(boidsObstaclesDriftWithTheirVelocityWithoutRestarting) {
@@ -6979,8 +7023,9 @@ TEST(ribbonWidensCurvesIntoOutlinesEdgesAndRungs) {
     Network net(2);
     NodeId line = net.addNode("line");
     net.node(line).setFloat("count", 11.0f);
-    net.node(line).setFloat("length", 10.0f);
-    net.node(line).setFloat("y", 3.0f);
+    net.node(line).setFloat("x2", 10.0f);
+    net.node(line).setFloat("y1", 3.0f);
+    net.node(line).setFloat("y2", 3.0f);
     NodeId rb = net.addNode("ribbon");
     net.connect(line, rb);
     net.node(rb).setFloat("width", 2.0f);
@@ -7049,8 +7094,9 @@ TEST(ribbonWidensCurvesIntoOutlinesEdgesAndRungs) {
     NodeId l2 = other.addNode("line"), r2 = other.addNode("ribbon");
     other.connect(l2, r2);
     other.node(l2).setFloat("count", 11.0f);
-    other.node(l2).setFloat("length", 10.0f);
-    other.node(l2).setFloat("y", 3.0f);
+    other.node(l2).setFloat("x2", 10.0f);
+    other.node(l2).setFloat("y1", 3.0f);
+    other.node(l2).setFloat("y2", 3.0f);
     other.node(r2).setFloat("width", 0.0f);
     other.node(r2).setFloat("widthEnd", 4.0f);
     CHECK(sameGeometry(*grown, *other.cook(r2)));
@@ -8735,8 +8781,9 @@ TEST(simulationsResumeFromSavedStatesWhenScrubbedBack) {
              for (int row = 0; row < 6; ++row) {
                  NodeId line = net.addNode("line");
                  net.node(line).setFloat("count", 16.0f);
-                 net.node(line).setFloat("length", 1.5f);
-                 net.node(line).setFloat("y", 0.1f * static_cast<float>(row));
+                 net.node(line).setFloat("x2", 1.5f);
+                 net.node(line).setFloat("y1", 0.1f * static_cast<float>(row));
+                 net.node(line).setFloat("y2", 0.1f * static_cast<float>(row));
                  net.connect(line, merge, row);
              }
              net.connect(merge, sim);
@@ -11188,10 +11235,10 @@ TEST(pathsReadParametersOfSiblingsAndOfOtherSubnets) {
     CHECK(rig.net.node(rig.a).dirty());
     CHECK_NEAR(rig.net.cook(rig.a)->x()[0], 10.0f);
 
-    rig.inA().node(rig.xa).setExpression("ty", "ch(\"../la/length\")");
+    rig.inA().node(rig.xa).setExpression("ty", "ch(\"../la/x2\")");
     CHECK(rig.inA().node(rig.xa).referencedNodes().count("la") == 1);
     rig.net.cook(rig.a);
-    rig.inA().node(rig.la).setFloat("length", 7.0f);
+    rig.inA().node(rig.la).setFloat("x2", 7.0f);
     CHECK_NEAR(rig.net.cook(rig.a)->y()[0], 7.0f);
 
     rig.inA().node(rig.xa).setExpression("tx", "ch(\"../../C/xb/tx\")");
@@ -11221,13 +11268,13 @@ TEST(pathsFollowTimeAndRefuseCyclesAcrossNetworks) {
 
 TEST(renamingANodeRewritesThePathsThatStepThroughIt) {
     PathRig rig;
-    rig.inA().node(rig.xa).setExpression("ty", "ch(\"../la/length\") + la.length");
+    rig.inA().node(rig.xa).setExpression("ty", "ch(\"../la/x2\") + la.x2");
     rig.net.renameNode(rig.b, "Bee");
     CHECK(rig.inA().node(rig.xa).expression("tx") == "ch(\"../../Bee/xb/tx\") * 2");
     rig.inB().renameNode(rig.xb, "xbee");
     CHECK(rig.inA().node(rig.xa).expression("tx") == "ch(\"../../Bee/xbee/tx\") * 2");
     rig.inA().renameNode(rig.la, "base");
-    CHECK(rig.inA().node(rig.xa).expression("ty") == "ch(\"../base/length\") + base.length");
+    CHECK(rig.inA().node(rig.xa).expression("ty") == "ch(\"../base/x2\") + base.x2");
     rig.net.renameNode(rig.a, "Ay");
     CHECK(rig.inA().node(rig.xa).expression("tx") == "ch(\"../../Bee/xbee/tx\") * 2");
     CHECK(rig.net.node(rig.a).referencedNodes() == std::set<std::string>{"Bee"});
@@ -11384,8 +11431,8 @@ TEST(savedNodesLeaveOutDefaultsAndEmptySections) {
     const NodeId wired = net.addNode("null", "wired");
     net.connect(edited, wired);
     net.node(edited).setFloat("count", 5.0f);
-    net.node(edited).setExpression("length", "10");
-    net.node(edited).setKeyframes("y", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 2.0f, KeyInterp::linear}});
+    net.node(edited).setExpression("x2", "10");
+    net.node(edited).setKeyframes("y1", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 2.0f, KeyInterp::linear}});
     net.setDisplayNode(wired);
     const std::string text = saveNetwork(net);
     const auto recordOf = [&](const std::string& name) {
@@ -11396,14 +11443,14 @@ TEST(savedNodesLeaveOutDefaultsAndEmptySections) {
     for (const char* section : {"floats:", "strings:", "inputs:", "tags:", "geometries:", "expressions:", "keyframes:"}) {
         CHECK(recordOf("plain").find(section) == std::string::npos);
     }
-    CHECK(recordOf("edited").find("floats: { count: 5, length: 10, y: 0 }") != std::string::npos);
+    CHECK(recordOf("edited").find("floats: { count: 5, x2: 10, y1: 0 }") != std::string::npos);
     CHECK(recordOf("edited").find("inputs:") == std::string::npos && recordOf("wired").find("inputs: [") != std::string::npos);
 
     Network loaded;
     loadNetwork(loaded, text);
     CHECK(saveNetwork(loaded) == text);
-    CHECK(loaded.node(loaded.findNode("plain")).getFloat("count") == 100.0f && loaded.node(loaded.findNode("plain")).getFloat("length") == 10.0f);
-    CHECK(loaded.node(loaded.findNode("edited")).expression("length") == "10" && loaded.node(loaded.findNode("edited")).isAnimated("y"));
+    CHECK(loaded.node(loaded.findNode("plain")).getFloat("count") == 2.0f && loaded.node(loaded.findNode("plain")).getFloat("x2") == 10.0f);
+    CHECK(loaded.node(loaded.findNode("edited")).expression("x2") == "10" && loaded.node(loaded.findNode("edited")).isAnimated("y1"));
     for (double t : {0.0, 0.5, 1.0}) {
         net.setTime(t);
         loaded.setTime(t);

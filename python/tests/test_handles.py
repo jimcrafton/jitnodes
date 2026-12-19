@@ -11,7 +11,7 @@ def line_graph(threads=1):
     wrangle = net.add_node("wrangle", "wrangle")
     out = net.add_node("null", "out")
     line.count = 8
-    line.length = 7
+    line.x2 = 7
     wrangle.code = "x = x * 2;"
     line >> wrangle >> out
     net.set_display_node(out)
@@ -92,8 +92,8 @@ class NodeTest(unittest.TestCase):
         line = net.add_node("line")
         line.count = 5
         self.assertEqual(line.count, 5.0)
-        line["length"] = 3.5
-        self.assertEqual(line["length"], 3.5)
+        line["x2"] = 3.5
+        self.assertEqual(line["x2"], 3.5)
         self.assertIn("count", line)
         self.assertNotIn("nonsense", line)
         self.assertEqual(net[line.name()].count, 5.0)

@@ -22,23 +22,37 @@ AttribClass parseAttribClass(const std::string& s) {
 class LineNode : public Node {
 public:
     LineNode() : Node("line", 0) {
-        declareFloat("count", 100.0f);
-        declareFloat("length", 10.0f);
-        declareFloat("y", 0.0f);
+        declareFloat("x1", 0.0f);
+        declareFloat("y1", 0.0f);
+        declareFloat("x2", 10.0f);
+        declareFloat("y2", 0.0f);
+        for (const char* length : {"x1", "y1", "x2", "y2"}) {
+            tagParam(length, "quantity:length");
+        }
+        declareFloat("count", 2.0f);
+    }
+
+    bool floatMinimum(const std::string& name, float& value) const override {
+        if (name == "count") {
+            value = 2.0f;
+            return true;
+        }
+        return Node::floatMinimum(name, value);
     }
 
     GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>&) override {
         auto geo = std::make_shared<Geometry>();
-        const size_t n = static_cast<size_t>(std::max(getFloat("count"), 0.0f));
+        const size_t n = static_cast<size_t>(std::max(getFloat("count"), 2.0f));
         geo->resizePoints(n);
-        const float step = n > 1 ? getFloat("length") / static_cast<float>(n - 1) : 0.0f;
+        const float x1 = getFloat("x1"), y1 = getFloat("y1"), x2 = getFloat("x2"), y2 = getFloat("y2");
         float* x = geo->x();
         float* y = geo->y();
         for (size_t i = 0; i < n; ++i) {
-            x[i] = static_cast<float>(i) * step;
-            y[i] = getFloat("y");
+            const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+            x[i] = x1 + (x2 - x1) * t;
+            y[i] = y1 + (y2 - y1) * t;
         }
-        if (n) geo->addShapePrimitive({0, static_cast<uint32_t>(n), false}, ctx.shapeKey());
+        geo->addShapePrimitive({0, static_cast<uint32_t>(n), false}, ctx.shapeKey());
         return geo;
     }
 };
@@ -324,7 +338,7 @@ void add(const char* typeName, const char* description) {
 }  // namespace
 
 void registerBuiltinNodes() {
-    add<LineNode>("line", "A line of N points from one end to the other");
+    add<LineNode>("line", "A straight line from (x1, y1) to (x2, y2) of count points (at least 2)");
     add<TransformNode>("transform", "Move, rotate, scale and skew the geometry");
     add<WrangleNode>("wrangle", "Run expression code on every point or primitive");
     add<MergeNode>("merge", "Combine all inputs into one geometry");

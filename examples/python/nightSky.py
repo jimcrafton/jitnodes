@@ -107,14 +107,14 @@ def build(jn):
         "radius = 0.1 + 0.16 * bright; alpha = 1; Cd.x = 1; Cd.y = 0.97; Cd.z = 0.9; softness = 1;")))
     layers.append(make("wrangle", "dipperHalo", sized, code=(
         "radius = 0.5 + 1.1 * bright; alpha = 0.06 + 0.1 * bright; Cd.x = 0.75; Cd.y = 0.85; Cd.z = 1; softness = 1;")))
-    outline = make("line", "dipperOutline", count=len(DIPPER_PATH), length=1)
+    outline = make("line", "dipperOutline", count=len(DIPPER_PATH), x2=1)
     pathPlace = make("wrangle", "dipperPath", outline, code=table(DIPPER_PATH, DIPPER, DIPPER_ORIGIN))
     walked = make("scatter", "dipperWalk", pathPlace, count=0, lineCount=5000, spread=0.0, seed=9)
     layers.append(make("wrangle", "dipperLines", walked, code=(
         "radius = 0.022; alpha = 0.16; Cd.x = 0.6; Cd.y = 0.75; Cd.z = 1; softness = 1;")))
 
     # A shooting star: a short line walked with dots that fade toward the tail.
-    streak = make("line", "meteorLine", count=30, length=1)
+    streak = make("line", "meteorLine", count=30, x2=1)
     streakPlace = make("wrangle", "meteorPlace", streak, code="x = 3 - sampleIndex * 0.25; y = 9.6 - sampleIndex * 0.26;")
     meteor = make("scatter", "meteorWalk", streakPlace, count=0, lineCount=5000, spread=0.05, seed=17)
     layers.append(make("wrangle", "meteorLook", meteor, code=(

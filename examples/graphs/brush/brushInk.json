@@ -9,7 +9,7 @@
   fps: 24,
   display: 20,
   nodes: [
-    { id: 1, type: "line", name: "guide", floats: { count: 400, length: 1 }, inputs: [] },
+    { id: 1, type: "line", name: "guide", floats: { count: 400, x2: 1 }, inputs: [] },
     {
       id: 2, type: "wrangle", name: "circle",
       strings: {

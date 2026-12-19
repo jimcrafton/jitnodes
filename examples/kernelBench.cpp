@@ -137,7 +137,7 @@ struct ChainNet {
         NodeId xf2 = net.addNode("transform");
         out = net.addNode("null");
         net.node(line).setFloat("count", 1000000.0f);
-        net.node(line).setFloat("length", 100.0f);
+        net.node(line).setFloat("x2", 100.0f);
         net.node(xf1).setFloat("sx", 2.0f);
         net.node(wrangle).setString("code", "y = y + (x > a ? x * b : -x) + sqrt(abs(x)); w = y * 0.5;");
         net.node(wrangle).setFloat("a", 50.0f);

@@ -10,7 +10,7 @@
   fps: 24,
   display: 20,
   nodes: [
-    { id: 1, type: "line", name: "guideA", floats: { count: 300, length: 14 }, inputs: [] },
+    { id: 1, type: "line", name: "guideA", floats: { count: 300, x2: 14 }, inputs: [] },
     {
       id: 2, type: "wrangle", name: "bendA",
       strings: {
@@ -28,7 +28,7 @@
       },
       inputs: [5]
     },
-    { id: 11, type: "line", name: "guideB", floats: { count: 260, length: 11 }, inputs: [] },
+    { id: 11, type: "line", name: "guideB", floats: { count: 260, x2: 11 }, inputs: [] },
     {
       id: 12, type: "wrangle", name: "bendB",
       strings: {
