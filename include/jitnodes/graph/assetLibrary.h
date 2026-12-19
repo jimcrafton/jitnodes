@@ -51,7 +51,8 @@ public:
     // std::runtime_error with validate()'s message when the definition is not valid, changing nothing.
     void apply(const AssetDefinition& definition);
     // Validates, writes the file, registers, and sets the source. The version becomes one more than the registered one when it is not higher
-    // already, so instances built from the old text show as outdated. `definition` is updated with the version and source that were written.
+    // already, so instances built from the old text show as outdated. `modified` becomes today's date, and `created` too when it is empty.
+    // `definition` is updated with the version, dates and source that were written.
     void save(AssetDefinition& definition, const std::string& path);
 
     // Removes the asset from the registry. With a network, refuses (std::runtime_error) while it still has instances of it. The file is not deleted.

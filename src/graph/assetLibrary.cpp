@@ -5,6 +5,8 @@
 #include "jitnodes/graph/subnet.h"
 
 #include <algorithm>
+#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,6 +15,19 @@
 namespace jitnodes {
 
 namespace {
+
+std::string today() {
+    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char text[16] = {};
+    std::strftime(text, sizeof(text), "%Y-%m-%d", &local);
+    return text;
+}
 
 std::string readFileText(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -173,6 +188,10 @@ void AssetLibrary::save(AssetDefinition& definition, const std::string& path) {
         throw std::runtime_error(problem);
     }
     next.source = path;
+    next.modified = today();
+    if (next.created.empty()) {
+        next.created = next.modified;
+    }
     const std::string text = next.toText();
     writeFileText(path, text);
     registerAsset(text);

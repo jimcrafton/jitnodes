@@ -623,8 +623,10 @@ void registerPythonNode(py::module_& module) {
     }, py::arg("allowed"),
     "Lets python nodes run (True) or stops them (False, the default). Code in a file is somebody else's code: allow it only for files you trust.");
 
-    NodeRegistry::instance().registerType("python", [] { return std::make_unique<PythonNode>(); },
-                                          "Python code that edits the geometry (runs only when allowed)");
+    NodeTypeInfo info;
+    info.description = "Python code that edits the geometry (runs only when allowed)";
+    info.author = "jitnodes";
+    NodeRegistry::instance().registerType("python", [] { return std::make_unique<PythonNode>(); }, std::move(info));
     Network::setCookThreadHooks({leaveInterpreter, enterInterpreter});
 }
 

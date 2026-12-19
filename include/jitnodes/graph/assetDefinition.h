@@ -47,8 +47,11 @@ struct AssetDefinition {
     std::string category;
     std::string description;
     std::string author;
-    std::string icon;
+    std::string icon;              // NodeTypeInfo::icon: an icon name, or SVG text starting with "<svg"
     std::string help;
+    std::string created;           // "YYYY-MM-DD"; AssetLibrary::save sets it when empty
+    std::string modified;          // "YYYY-MM-DD"; AssetLibrary::save sets it
+    std::vector<std::string> tags;
     int version = 1;               // the asset's own version (assetVersion in the file)
     int inputs = 1;
     std::vector<std::string> inputLabels;   // empty, or one per input

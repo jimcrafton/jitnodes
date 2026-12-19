@@ -349,6 +349,7 @@ void registerBuiltinNodes() {
     registerLoopNodes();
     registerSubnetNodes();
     registerAudioNodes();
+    NodeRegistry::instance().setAuthorOfUnauthored("jitnodes");
 }
 
 }  // namespace jitnodes

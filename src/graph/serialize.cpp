@@ -907,9 +907,28 @@ void registerAssetValue(const json5::value& def, const std::string& text, bool c
     std::map<std::string, std::string> renames;
     for (auto [from, to] : json5::object_view(def["renames"])) renames[std::string(from)] = requireString(to, std::string("renames.") + std::string(from));
     if (!commit) return;
-    json5::value description;
+    const auto textMember = [&def](const char* key) {
+        json5::value v;
+        return member(def, key, v) && v.is_string() ? std::string(v.get_c_str()) : std::string();
+    };
+    NodeTypeInfo info;
+    info.description = textMember("description");
+    info.icon = textMember("icon");
+    info.author = textMember("author");
+    info.version = assetVersionOf(def);
+    info.created = textMember("created");
+    info.modified = textMember("modified");
+    info.help = textMember("help");
+    json5::value tags;
+    if (member(def, "tags", tags) && json5::array_view(tags).is_valid()) {
+        for (const json5::value& tag : json5::array_view(tags)) {
+            if (tag.is_string()) {
+                info.tags.emplace_back(tag.get_c_str());
+            }
+        }
+    }
     registry.registerType(type, [type, shared = std::make_shared<const std::string>(text)] { return instantiateAsset(type, *shared); },
-                          member(def, "description", description) && description.is_string() ? std::string(description.get_c_str()) : std::string());
+                          std::move(info));
     registry.setAssetText(type, text, assetVersionOf(def));
     registry.setAssetRenames(type, std::move(renames));
 }

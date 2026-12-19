@@ -200,6 +200,7 @@ std::string replaceParentReference(const std::string& text, const std::string& f
 const std::set<std::string>& knownKeys() {
     static const std::set<std::string> keys = {"format",  "version", "type",    "assetVersion", "inputs",  "promote", "params", "label",
                                                "category", "description", "author", "icon",       "help",    "inputLabels", "renames",
+                                               "created", "modified", "tags",
                                                "scripts", "files",   "graph"};
     return keys;
 }
@@ -249,6 +250,17 @@ AssetDefinition AssetDefinition::fromText(const std::string& text) {
     readText(doc, "author", d.author);
     readText(doc, "icon", d.icon);
     readText(doc, "help", d.help);
+    readText(doc, "created", d.created);
+    readText(doc, "modified", d.modified);
+    if (find(doc, "tags", v)) {
+        const json5::array_view tags(v);
+        if (!tags.is_valid()) {
+            fail("tags must be an array of strings");
+        }
+        for (const json5::value& tag : tags) {
+            d.tags.push_back(textOf(tag, "tag"));
+        }
+    }
     if (find(doc, "inputLabels", v)) {
         const json5::array_view labels(v);
         if (!labels.is_valid()) {
@@ -292,6 +304,15 @@ std::string AssetDefinition::toText() const {
     writeText(b, "author", author);
     writeText(b, "icon", icon);
     writeText(b, "help", help);
+    writeText(b, "created", created);
+    writeText(b, "modified", modified);
+    if (!tags.empty()) {
+        b.push_array();
+        for (const std::string& tag : tags) {
+            b += b.new_string(tag);
+        }
+        b["tags"] = b.pop();
+    }
     b["inputs"] = json5::value(inputs);
     if (!inputLabels.empty()) {
         b.push_array();

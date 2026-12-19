@@ -11603,6 +11603,59 @@ TEST(anAssetTakesItsDescriptionFromItsDefinitionAndLosesItWhenRemoved) {
     CHECK(registry.description("describedAsset").empty());
 }
 
+TEST(everyBuiltInNodeTypeNamesItsAuthor) {
+    const Network registers(1);
+    const NodeRegistry& registry = NodeRegistry::instance();
+    for (const char* type : {"transform", "merge", "scatter", "noise", "circle"}) {
+        CHECK(registry.info(type).author == "jitnodes");
+        CHECK(registry.info(type).version == 1);
+    }
+    CHECK(registry.info("noSuchType").author.empty());
+}
+
+TEST(anAssetTakesItsWholeTypeInfoFromItsDefinition) {
+    NodeRegistry& registry = NodeRegistry::instance();
+    SubnetRig rig;
+    AssetDefinition definition = AssetDefinition::fromNode(rig.net, rig.sub, "infoAsset", 3);
+    definition.description = "Two lines merged, for the test";
+    definition.author = "someone";
+    definition.icon = "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"6\"/></svg>";
+    definition.created = "2026-08-14";
+    definition.modified = "2026-11-30";
+    definition.tags = {"lines", "test"};
+    definition.help = "Longer help.";
+    const AssetDefinition back = AssetDefinition::fromText(definition.toText());
+    CHECK(back.created == "2026-08-14" && back.modified == "2026-11-30");
+    CHECK(back.tags == std::vector<std::string>({"lines", "test"}));
+    CHECK(back.unknown.empty());
+    registerAsset(definition.toText());
+    const NodeTypeInfo info = registry.info("infoAsset");
+    CHECK(info.description == "Two lines merged, for the test");
+    CHECK(info.author == "someone");
+    CHECK(info.icon == definition.icon);
+    CHECK(info.version == 3);
+    CHECK(info.created == "2026-08-14" && info.modified == "2026-11-30");
+    CHECK(info.tags == std::vector<std::string>({"lines", "test"}));
+    CHECK(info.help == "Longer help.");
+    CHECK(registry.unregisterAsset("infoAsset"));
+    CHECK(registry.info("infoAsset").author.empty());
+}
+
+TEST(savingAnAssetDatesIt) {
+    SubnetRig rig;
+    AssetDefinition definition = AssetDefinition::fromNode(rig.net, rig.sub, "datedAsset");
+    const std::string path = (std::filesystem::temp_directory_path() / "jitnodes_datedAsset.json5").string();
+    AssetLibrary::instance().save(definition, path);
+    CHECK(definition.modified.size() == 10 && definition.modified[4] == '-' && definition.modified[7] == '-');
+    CHECK(definition.created == definition.modified);
+    CHECK(NodeRegistry::instance().info("datedAsset").modified == definition.modified);
+    definition.created = "2020-01-02";
+    AssetLibrary::instance().save(definition, path);
+    CHECK(definition.created == "2020-01-02");
+    AssetLibrary::instance().uninstall("datedAsset");
+    std::filesystem::remove(path);
+}
+
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).

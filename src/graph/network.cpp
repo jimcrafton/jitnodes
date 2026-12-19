@@ -25,11 +25,25 @@ NodeRegistry& NodeRegistry::instance() {
 }
 
 void NodeRegistry::registerType(const std::string& typeName, Creator creator, std::string description) {
+    NodeTypeInfo info;
+    info.description = std::move(description);
+    registerType(typeName, std::move(creator), std::move(info));
+}
+
+void NodeRegistry::registerType(const std::string& typeName, Creator creator, NodeTypeInfo info) {
     creators_[typeName] = std::move(creator);
-    if (description.empty()) {
-        descriptions_.erase(typeName);
-    } else {
-        descriptions_[typeName] = std::move(description);
+    infos_[typeName] = std::move(info);
+}
+
+void NodeRegistry::setAuthorOfUnauthored(const std::string& author) {
+    for (const auto& entry : creators_) {
+        if (assets_.count(entry.first) != 0) {
+            continue;
+        }
+        NodeTypeInfo& info = infos_[entry.first];
+        if (info.author.empty()) {
+            info.author = author;
+        }
     }
 }
 

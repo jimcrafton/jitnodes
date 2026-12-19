@@ -157,7 +157,12 @@ AssetLibrary::instance().save(d, "scaler.asset.json");                  // valid
 
 | Key | Meaning |
 |---|---|
-| `label`, `category`, `description`, `author`, `icon`, `help` | text for a library browser |
+| `label`, `category`, `description`, `author`, `icon`, `help` | text for a library browser (`icon`: an icon name or SVG text) |
+| `created`, `modified` | `"YYYY-MM-DD"`; `AssetLibrary::save` sets `modified` to today, and `created` when it is empty |
+| `tags` | array of strings, for search |
+
+Registering an asset puts these into the registry's `NodeTypeInfo` for its type (`NodeRegistry::info`), as a built-in type has from
+`registerType(name, creator, info)`; built-in types without an author are authored "jitnodes".
 | `inputLabels` | one name per input (or none) |
 | `params` | array of `{ name, label, default, min, max, step, group, tooltip }`. When it is missing the names and defaults of `promote` are used. `promote` is still written, so a reader from before `params` works |
 | `renames` | `{ oldName: newName }`, accumulated over the versions |

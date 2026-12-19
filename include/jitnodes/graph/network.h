@@ -41,6 +41,18 @@ struct AssetUpgrade {
 };
 using AssetMigrationFn = std::function<void(AssetUpgrade&)>;
 
+// What a node browser, Python's help and an asset's properties show about a type. An asset's comes from its definition.
+struct NodeTypeInfo {
+    std::string description;        // one line saying what the node does
+    std::string icon;               // a name the application looks up (its own icon folder), or SVG text starting with "<svg"; empty: none
+    std::string author;
+    int version = 1;                // an asset's assetVersion; 1 for a built-in type
+    std::string created;            // a date, "YYYY-MM-DD"; empty when not known
+    std::string modified;
+    std::vector<std::string> tags;  // words a search also matches
+    std::string help;               // longer help text
+};
+
 class NodeRegistry {
 public:
     using Creator = std::function<std::unique_ptr<Node>()>;
@@ -48,12 +60,21 @@ public:
     static NodeRegistry& instance();
     // `description` is one line saying what the node does, for node browsers and Python help; an asset gives its definition's.
     void registerType(const std::string& typeName, Creator creator, std::string description = {});
+    void registerType(const std::string& typeName, Creator creator, NodeTypeInfo info);
     // The registered type's one-line description; empty when it has none or the type is unknown.
     std::string description(const std::string& typeName) const {
-        auto it = descriptions_.find(typeName);
-        return it == descriptions_.end() ? std::string() : it->second;
+        auto it = infos_.find(typeName);
+        return it == infos_.end() ? std::string() : it->second.description;
     }
-    void setDescription(const std::string& typeName, std::string description) { descriptions_[typeName] = std::move(description); }
+    void setDescription(const std::string& typeName, std::string description) { infos_[typeName].description = std::move(description); }
+    // Everything known about the type; a default NodeTypeInfo for an unknown type.
+    NodeTypeInfo info(const std::string& typeName) const {
+        auto it = infos_.find(typeName);
+        return it == infos_.end() ? NodeTypeInfo{} : it->second;
+    }
+    void setInfo(const std::string& typeName, NodeTypeInfo info) { infos_[typeName] = std::move(info); }
+    // Gives `author` to every registered type that is not an asset and has no author yet: called after a library registers its types.
+    void setAuthorOfUnauthored(const std::string& author);
     std::unique_ptr<Node> create(const std::string& typeName) const;
     std::vector<std::string> typeNames() const;
     bool has(const std::string& typeName) const { return creators_.count(typeName) != 0; }
@@ -103,7 +124,7 @@ public:
             return false;
         }
         creators_.erase(typeName);
-        descriptions_.erase(typeName);
+        infos_.erase(typeName);
         migrations_.erase(typeName);
         return true;
     }
@@ -132,7 +153,7 @@ private:
     };
 
     std::map<std::string, Creator> creators_;
-    std::map<std::string, std::string> descriptions_;
+    std::map<std::string, NodeTypeInfo> infos_;
     std::map<std::string, Asset> assets_;
     std::map<std::string, AssetMigrationFn> migrations_;
     AssetMigrationFn fallbackMigration_;
