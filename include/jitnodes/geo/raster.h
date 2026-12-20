@@ -29,6 +29,11 @@ struct RenderSettings {
     float bloom = 0.0f;
     float bloomRadius = 12.0f;  // pixels
     float background[3] = {0.0f, 0.0f, 0.0f};
+    // For a host whose y axis points down: minY is then the top row and maxY the bottom one.
+    bool yDown = false;
+    // No background: the picture is the sprites alone, premultiplied, with their coverage as alpha (additive: the brightest channel), to be
+    // composited over other drawing (additive with a plus operator, otherwise source over).
+    bool transparent = false;
 };
 
 // The `render` node stores its settings as geometry detail values ("render.*"); hasRenderSettings tells whether a geometry carries them.

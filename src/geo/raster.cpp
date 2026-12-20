@@ -366,6 +366,7 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
     const int w = settings.width, h = settings.height;
     const float scaleX = static_cast<float>(w) / (settings.maxX - settings.minX);
     const float scaleY = static_cast<float>(h) / (settings.maxY - settings.minY);
+    const auto rowOf = [&settings, scaleY](float y) { return (settings.yDown ? y - settings.minY : settings.maxY - y) * scaleY; };
 
     std::vector<Sprite> sprites;
     if (const AttribArray* radius = geo.findAttrib(AttribClass::point, "radius")) {
@@ -386,7 +387,7 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
             const float stretch = channel(aspect, i, 1.0f);
             Sprite s;
             s.sx = (xs[i] - settings.minX) * scaleX;
-            s.sy = (settings.maxY - ys[i]) * scaleY;
+            s.sy = rowOf(ys[i]);
             s.hw = r * (stretch > 0.0f ? stretch : 1.0f);
             s.hh = r;
             if (!(s.sx + s.hw >= 0.0f && s.sx - s.hw < static_cast<float>(w) && s.sy + s.hh >= 0.0f && s.sy - s.hh < static_cast<float>(h))) continue;
@@ -418,7 +419,7 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
             if (!(a > 0.0f)) continue;
             Shape s{shapeX.size(), p.count, channel(red, first, 1.0f), channel(green, first, 1.0f), channel(blue, first, 1.0f), a, 1e30f, -1e30f, 1e30f, -1e30f};
             for (uint32_t i = 0; i < p.count; ++i) {
-                const float sx = (xs[first + i] - settings.minX) * scaleX, sy = (settings.maxY - ys[first + i]) * scaleY;
+                const float sx = (xs[first + i] - settings.minX) * scaleX, sy = rowOf(ys[first + i]);
                 shapeX.push_back(sx);
                 shapeY.push_back(sy);
                 s.minX = std::min(s.minX, sx);
@@ -466,24 +467,32 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
             float rgb[3];
             for (size_t c = 0; c < 3; ++c) {
                 float v = buf[i * 4 + c];
+                const float background = settings.transparent ? 0.0f : settings.background[c];
                 if (settings.additive) {
                     if (!glow.empty()) v += settings.bloom * glow[i * 3 + c];
                     const float lit = 1.0f - std::exp(-settings.exposure * v);
-                    v = settings.background[c] + lit * (1.0f - settings.background[c]);
+                    v = background + lit * (1.0f - background);
                     v = std::pow(std::clamp(v, 0.0f, 1.0f), invGamma);
                 } else {
-                    v += settings.background[c] * (1.0f - buf[i * 4 + 3]);
+                    v += background * (1.0f - buf[i * 4 + 3]);
                 }
                 rgb[c] = v;
             }
             // Dithering hides the banding of slow dark gradients.
             const float dither = (static_cast<float>(pixelHash(static_cast<uint32_t>(x), static_cast<uint32_t>(row)) & 255u) / 255.0f - 0.5f) / 255.0f;
-            uint32_t out = 0xFF000000u;
+            uint32_t bytes[3];
             for (size_t c = 0; c < 3; ++c) {
-                const uint32_t byte = static_cast<uint32_t>(std::lround(std::clamp(rgb[c] + dither, 0.0f, 1.0f) * 255.0f));
-                out |= byte << (16 - 8 * c);
+                bytes[c] = static_cast<uint32_t>(std::lround(std::clamp(rgb[c] + dither, 0.0f, 1.0f) * 255.0f));
             }
-            image.pixels[i] = out;
+            uint32_t alpha = 255u;
+            if (settings.transparent) {
+                alpha = settings.additive ? std::max({bytes[0], bytes[1], bytes[2]})
+                                          : static_cast<uint32_t>(std::lround(std::clamp(buf[i * 4 + 3], 0.0f, 1.0f) * 255.0f));
+                for (uint32_t& byte : bytes) {
+                    byte = std::min(byte, alpha);   // premultiplied
+                }
+            }
+            image.pixels[i] = (alpha << 24) | (bytes[0] << 16) | (bytes[1] << 8) | bytes[2];
         }
     };
     if (pool) pool->parallelFor(static_cast<size_t>(h), finish);

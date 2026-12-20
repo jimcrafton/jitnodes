@@ -5334,6 +5334,36 @@ TEST(renderNodeAndSplatRendererDrawAdditiveSprites) {
     const uint32_t over = image.pixels[25 * 100 + 50];
     CHECK(std::abs(static_cast<int>((over >> 16) & 255u) - 128) <= 2 && std::abs(static_cast<int>(over & 255u) - 128) <= 2);
 
+    // Transparent: no background, coverage as alpha; the half-transparent red sprite is premultiplied red at alpha 128.
+    RenderSettings clear = renderSettingsFromDetails(*geo);
+    clear.transparent = true;
+    image = renderSplats(*geo, clear, nullptr);
+    CHECK(image.pixels[0] == 0u);
+    const uint32_t clearOver = image.pixels[25 * 100 + 50];
+    CHECK(std::abs(static_cast<int>(clearOver >> 24) - 128) <= 2 && ((clearOver >> 16) & 255u) <= (clearOver >> 24) && (clearOver & 255u) == 0u);
+    net.node(render).setFloat("additive", 1.0f);
+    geo = net.cook(render);
+    clear = renderSettingsFromDetails(*geo);
+    clear.transparent = true;
+    image = renderSplats(*geo, clear, nullptr);
+    const uint32_t glow = image.pixels[25 * 100 + 50];
+    CHECK((image.pixels[0] >> 24) == 0u && (glow >> 24) == ((glow >> 16) & 255u) && (glow >> 24) > 200u);
+
+    // y down: a sprite above the window's centre (y = 2) lands in the lower half when minY is the top row.
+    net.node(wr).setString("code", "radius = 0.5; alpha = 1; softness = 0; Cd.x = 1; Cd.y = 1; Cd.z = 1; y = 2;");
+    geo = net.cook(render);
+    RenderSettings up = renderSettingsFromDetails(*geo);
+    const uint32_t upperUp = renderSplats(*geo, up, nullptr).pixels[5 * 100 + 50];
+    RenderSettings down = up;
+    down.yDown = true;
+    const Image downImage = renderSplats(*geo, down, nullptr);
+    // The background is still blue here; the sprite is white, so red tells them apart.
+    const auto redOf = [](uint32_t px) { return (px >> 16) & 255u; };
+    CHECK(redOf(upperUp) > 200u && redOf(downImage.pixels[45 * 100 + 50]) > 200u && redOf(downImage.pixels[5 * 100 + 50]) < 4u);
+    net.node(wr).setString("code", "radius = 2; alpha = 0.5; softness = 0; Cd.x = 1; Cd.y = 0; Cd.z = 0;");
+    net.node(render).setFloat("additive", 0.0f);
+    net.node(render).setString("background", "#0000ff");
+
     net.node(render).setString("background", "red");
     CHECK(cookThrows(net, render));
 
