@@ -238,6 +238,9 @@ json5::value writeAnimLayerList(json5::builder& b, const std::vector<AnimLayer>&
                 b[name] = json5::value(1.0);
             }
         }
+        if (layer.colour != plain.colour) {
+            b["colour"] = json5::value(static_cast<double>(layer.colour));
+        }
         b += b.pop();
     }
     return b.pop();
@@ -565,7 +568,7 @@ std::vector<Keyframe> readKeys(const json5::value& value, const std::string& whe
     return keys;
 }
 
-// The root graph's animation layer table: {active: id, layers: [{id, name, mode, weight, weightKeys, muted, solo, locked}]}, each field
+// The root graph's animation layer table: {active: id, layers: [{id, name, mode, weight, weightKeys, muted, solo, locked, colour}]}, each field
 // left out when it has its default value.
 std::vector<AnimLayer> readAnimLayerList(const json5::value& value, const std::string& where) {
     std::vector<AnimLayer> layers;
@@ -600,6 +603,13 @@ std::vector<AnimLayer> readAnimLayerList(const json5::value& value, const std::s
             if (member(entry, name, item)) {
                 *target = requireNumber(item, std::string("animation layer ") + name) != 0.0;
             }
+        }
+        if (member(entry, "colour", item)) {
+            const double colour = requireNumber(item, "animation layer colour");
+            if (colour < 0.0 || colour > 16777215.0 || colour != std::floor(colour)) {
+                fail("animation layer colour " + std::to_string(colour) + " is not 0xRRGGBB");
+            }
+            layer.colour = static_cast<std::uint32_t>(colour);
         }
         layers.push_back(std::move(layer));
     }
@@ -1582,7 +1592,7 @@ void remapAnimLayersIn(Node& n, const std::map<std::uint32_t, std::uint32_t>& id
 }
 
 // The id in net's table of each of a clip's layers: the same id when it has the same name there, else the layer of that name, else a new
-// layer like it (mode, weight and weight keys; never muted, soloed or locked).
+// layer like it (mode, weight, weight keys and colour; never muted, soloed or locked).
 std::map<std::uint32_t, std::uint32_t> adoptAnimLayers(Network& net, const std::vector<AnimLayer>& layers) {
     std::map<std::uint32_t, std::uint32_t> ids;
     for (const AnimLayer& layer : layers) {
@@ -1597,6 +1607,9 @@ std::map<std::uint32_t, std::uint32_t> adoptAnimLayers(Network& net, const std::
             net.setAnimLayerWeight(id, layer.weight);
             if (!layer.weightKeys.empty()) {
                 net.setAnimLayerWeightKeys(id, layer.weightKeys);
+            }
+            if (layer.colour != 0) {
+                net.setAnimLayerColour(id, layer.colour);
             }
         }
         ids[layer.id] = id;

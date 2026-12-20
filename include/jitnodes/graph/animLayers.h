@@ -33,6 +33,7 @@ struct AnimLayer {
     bool muted = false;
     bool solo = false;
     bool locked = false;   // takes no keys (the keying code checks it)
+    std::uint32_t colour = 0;   // 0xRRGGBB an editor shows the layer in; 0 when none was given
 };
 
 bool sameAnimLayer(const AnimLayer& a, const AnimLayer& b);

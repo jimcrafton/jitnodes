@@ -981,6 +981,44 @@ void Network::removeAnimLayer(std::uint32_t id) {
     replaceAnimLayers(std::move(table), 0);
 }
 
+std::uint32_t Network::duplicateAnimLayer(std::uint32_t id) {
+    Network& r = root();
+    std::vector<AnimLayer> table = animLayers();
+    const AnimLayer& from = editAnimLayer(id, table);
+    const std::size_t at = static_cast<std::size_t>(&from - table.data()) + 1;
+    AnimLayer layer = from;
+    const std::string base = from.name + " copy";
+    layer.name = base;
+    for (int n = 2; animLayerId(layer.name) != 0; ++n) {
+        layer.name = base + " " + std::to_string(n);
+    }
+    layer.id = r.nextAnimLayerId_++;
+    layer.solo = false;
+    layer.locked = false;
+    const std::function<void(Network&)> copy = [&](Network& net) {
+        for (const NodeId nodeId : net.nodeIds()) {
+            Node& n = net.node(nodeId);
+            if (n.usesAnimLayer(id)) {
+                for (const std::string& param : n.floatNames()) {
+                    if (!n.layerKeyframes(param, id).empty()) {
+                        n.setLayerKeyframes(param, layer.id, n.layerKeyframes(param, id));
+                    } else if (!n.layerExpression(param, id).empty()) {
+                        const std::string text = n.layerExpression(param, id);   // a copy: the new layer's entry may move the old one
+                        n.setLayerExpression(param, layer.id, text);
+                    }
+                }
+            }
+            if (Network* child = n.childNetwork()) {
+                copy(*child);
+            }
+        }
+    };
+    copy(r);
+    table.insert(table.begin() + static_cast<std::ptrdiff_t>(at), layer);
+    replaceAnimLayers(std::move(table), layer.id);
+    return layer.id;
+}
+
 void Network::renameAnimLayer(std::uint32_t id, const std::string& name) {
     if (name.empty()) {
         throw std::runtime_error("an animation layer needs a name");
@@ -1038,6 +1076,12 @@ void Network::setAnimLayerSolo(std::uint32_t id, bool solo) {
 void Network::setAnimLayerLocked(std::uint32_t id, bool locked) {
     std::vector<AnimLayer> table = animLayers();
     editAnimLayer(id, table).locked = locked;
+    root().animLayers_ = std::make_shared<const std::vector<AnimLayer>>(std::move(table));
+}
+
+void Network::setAnimLayerColour(std::uint32_t id, std::uint32_t colour) {
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).colour = colour & 0xFFFFFFu;
     root().animLayers_ = std::make_shared<const std::vector<AnimLayer>>(std::move(table));
 }
 

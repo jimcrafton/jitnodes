@@ -11989,6 +11989,7 @@ TEST(animationLayersAreSavedUndoneCopiedAndPastedByName) {
     const std::uint32_t hop = net.addAnimLayer("Hop", AnimLayerMode::max);
     net.setAnimLayerWeightKeys(hop, {{0.0, 0.0f, KeyInterp::linear}, {1.0, 1.0f, KeyInterp::smooth}});
     net.setAnimLayerLocked(walk, true);
+    net.setAnimLayerColour(walk, 0x5AB0F0);
     net.setActiveAnimLayer(hop);
     Node& n = net.node(xf);
     n.setLayerKeyframes("tx", walk, {{0.0, 1.0f, KeyInterp::linear}, {1.0, 2.0f, KeyInterp::bezier}});
@@ -12001,6 +12002,7 @@ TEST(animationLayersAreSavedUndoneCopiedAndPastedByName) {
     CHECK(loaded.animLayers().size() == 2 && sameAnimLayer(loaded.animLayers()[0], net.animLayers()[0]) &&
           sameAnimLayer(loaded.animLayers()[1], net.animLayers()[1]));
     CHECK(loaded.activeAnimLayer() == hop && loaded.node(xf).hasSameStateAs(n));
+    CHECK(loaded.findAnimLayer(walk)->colour == 0x5AB0F0 && loaded.findAnimLayer(hop)->colour == 0);
     CHECK(saveNetwork(loaded) == text);
     CHECK(loaded.addAnimLayer("Next") == hop + 1);   // ids are not reused
     loadNetwork(loaded, plain);
@@ -12043,6 +12045,7 @@ TEST(animationLayersAreSavedUndoneCopiedAndPastedByName) {
     const std::uint32_t otherWalk = other.animLayerId("Walk");
     CHECK(otherWalk != 0 && otherWalk != otherFirst && other.animLayers().size() == 3);
     CHECK(other.findAnimLayer(otherWalk)->mode == AnimLayerMode::add && !other.findAnimLayer(otherWalk)->locked);
+    CHECK(other.findAnimLayer(otherWalk)->colour == 0x5AB0F0);
     CHECK(other.node(pasted).animLayersOf("tx") == std::vector<std::uint32_t>{otherWalk});
     CHECK(other.node(pasted).layerExpression("ty", otherHop) == "time * 3");
 }
@@ -12061,6 +12064,36 @@ TEST(removingAnAnimationLayerRecooksTheNodesItAnimated) {
     CHECK(net.node(xf).dirty() && !net.node(xf).isAnimated("tx"));
     net.cook(xf);
     CHECK(std::fabs(net.node(xf).getFloat("tx")) < 1e-5f);
+}
+
+TEST(duplicatingAnAnimationLayerCopiesItsRowAndEveryParametersAnimationOnIt) {
+    Network net;
+    const NodeId circle = net.addNode("circle");
+    const NodeId xf = net.addNode("transform", "mover");
+    net.connect(circle, xf);
+    const std::uint32_t walk = net.addAnimLayer("Walk", AnimLayerMode::add);
+    const std::uint32_t top = net.addAnimLayer("Top");
+    net.setAnimLayerWeight(walk, 0.5f);
+    net.setAnimLayerColour(walk, 0x5AB0F0);
+    net.setAnimLayerLocked(walk, true);
+    net.setAnimLayerSolo(walk, true);
+    net.node(xf).setLayerKeyframes("tx", walk, {{0.0, 4.0f, KeyInterp::linear}});
+    net.node(xf).setLayerExpression("ty", walk, "2");
+    net.markDirty(xf);
+    net.cook(xf);
+    CHECK(std::fabs(net.node(xf).getFloat("tx") - 2.0f) < 1e-5f);
+
+    const std::uint32_t copy = net.duplicateAnimLayer(walk);
+    const std::vector<AnimLayer>& table = net.animLayers();
+    CHECK(table.size() == 3 && table[0].id == walk && table[1].id == copy && table[2].id == top);
+    CHECK(table[1].name == "Walk copy" && table[1].mode == AnimLayerMode::add && table[1].weight == 0.5f && table[1].colour == 0x5AB0F0);
+    CHECK(!table[1].locked && !table[1].solo);
+    CHECK(net.node(xf).layerKeyframes("tx", copy).size() == 1 && net.node(xf).layerExpression("ty", copy) == "2");
+    CHECK(net.node(xf).dirty());
+    net.setAnimLayerSolo(walk, false);
+    net.cook(xf);
+    CHECK(std::fabs(net.node(xf).getFloat("tx") - 4.0f) < 1e-5f);   // both layers add half of 4
+    CHECK(net.animLayers()[net.animLayers().size() - 1].id == top && net.findAnimLayer(net.duplicateAnimLayer(walk))->name == "Walk copy 2");
 }
 
 }  // namespace

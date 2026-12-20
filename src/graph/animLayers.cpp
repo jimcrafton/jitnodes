@@ -39,7 +39,7 @@ bool refuse(std::string& why, const char* reason) {
 
 bool sameAnimLayer(const AnimLayer& a, const AnimLayer& b) {
     if (a.id != b.id || a.name != b.name || a.mode != b.mode || a.weight != b.weight || a.muted != b.muted || a.solo != b.solo ||
-        a.locked != b.locked || a.weightKeys.size() != b.weightKeys.size()) {
+        a.locked != b.locked || a.colour != b.colour || a.weightKeys.size() != b.weightKeys.size()) {
         return false;
     }
     for (std::size_t i = 0; i < a.weightKeys.size(); ++i) {

@@ -55,21 +55,22 @@ caller to refuse; jitnodes does not stop a key there.
 ## Table edits
 
 `addAnimLayer(name, mode)` (a free name: "Walk 2" for a second "Walk"), `removeAnimLayer` (also removes every parameter's animation on
-it, in every network of the tree, and drops it as the active layer), `renameAnimLayer` (unique, not empty), `moveAnimLayer(id, index)`,
+it, in every network of the tree, and drops it as the active layer), `duplicateAnimLayer` (a layer directly above with the same row but
+not soloed or locked, named "Walk copy", and a copy of every parameter's animation on it), `renameAnimLayer` (unique, not empty), `moveAnimLayer(id, index)`,
 `setAnimLayerMode`, `setAnimLayerWeight`, `setAnimLayerWeightKeys`, `setAnimLayerMuted`, `setAnimLayerSolo`, `setAnimLayerLocked`,
-`setAnimLayers` (the whole table, as a load or an undo does). Each change replaces the table (it is never changed in place) and marks
+`setAnimLayerColour` (0xRRGGBB an editor shows the layer in, 0 for none; changes no value), `setAnimLayers` (the whole table, as a load or an undo does). Each change replaces the table (it is never changed in place) and marks
 dirty the nodes with animation on the layers it affects (all of them for solo and add), and the time caches are rebuilt.
 
 ## Files, undo, copy and paste
 
-- **Files:** the root graph writes `animLayers: {active, layers: [{id, name, mode, weight, weightKeys, muted, solo, locked}]}`, each
+- **Files:** the root graph writes `animLayers: {active, layers: [{id, name, mode, weight, weightKeys, muted, solo, locked, colour}]}`, each
   field left out at its default, and a node writes `layered: {param: [{layer, keys} or {layer, expression}]}`. Both are left out when
   empty, so a graph without animation layers is written as before. A file without `animLayers` loads an empty table.
 - **Undo:** `GraphSnapshot::animLayers` holds the root's table (shared while unchanged) and `activeAnimLayer` the active layer;
   `sameGraph` compares both and `restoreSnapshot` puts them back. A parameter's layered animation is part of the node's state, so it is snapshotted with the node.
 - **Copy and paste:** `NodeClip::animLayers` holds the rows of the layers the node and its contents use, and `clipsToText` writes them.
   `pasteNodes` finds each in the receiving document: the same id with the same name, else the layer of that name, else a new layer with
-  its mode, weight and weight keys (not muted, soloed or locked); the pasted node's animation is moved to those ids. A failed paste puts the
+  its mode, weight, weight keys and colour (not muted, soloed or locked); the pasted node's animation is moved to those ids. A failed paste puts the
   table back as it was.
 
 ## Python

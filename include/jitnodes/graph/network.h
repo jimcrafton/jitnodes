@@ -415,6 +415,9 @@ public:
     std::uint32_t addAnimLayer(const std::string& name, AnimLayerMode mode = AnimLayerMode::automatic);
     // Removes the layer and every parameter's animation on it, in every network of the tree.
     void removeAnimLayer(std::uint32_t id);
+    // A new layer directly above this one, named "<name> copy" (made unique), with its mode, weight, weight keys, colour and mute (not solo
+    // or lock), and a copy of every parameter's animation on it, in every network of the tree. Returns its id.
+    std::uint32_t duplicateAnimLayer(std::uint32_t id);
     // Throws std::runtime_error for an empty name or one another layer has.
     void renameAnimLayer(std::uint32_t id, const std::string& name);
     // Moves the layer to `index` in the table (0 is the bottom, clamped to the table).
@@ -426,6 +429,8 @@ public:
     void setAnimLayerMuted(std::uint32_t id, bool muted);
     void setAnimLayerSolo(std::uint32_t id, bool solo);
     void setAnimLayerLocked(std::uint32_t id, bool locked);
+    // The colour an editor shows the layer in, 0xRRGGBB (0: none given). It changes no value.
+    void setAnimLayerColour(std::uint32_t id, std::uint32_t colour);
     // Makes the table this one, as a load or an undo does: ids, names and order as given.
     void setAnimLayers(std::vector<AnimLayer> layers);
     // Whether the layer combines at all now: not muted, and soloed when any layer is.
