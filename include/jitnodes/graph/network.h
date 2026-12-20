@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "jitnodes/core/threadPool.h"
+#include "jitnodes/graph/animLayers.h"
 #include "jitnodes/graph/node.h"
 #include "jitnodes/graph/paramPath.h"
 
@@ -397,6 +398,52 @@ public:
     float paramValueAt(NodeId id, const std::string& name, double t);
     bool dependsOnTime(NodeId id) const;
 
+    // Animation layers (docs/animLayers.md). The table, bottom first, belongs to the root network: a subnet's calls reach the root's. A
+    // parameter's own value, keys or expression are the base, below every layer; each layer that applies (not muted, and soloed when any
+    // layer is) combines the parameter's animation on it, if it has any, by the layer's mode and weight. A call naming an id that is not in
+    // the table throws std::runtime_error. Every change marks the nodes with animation on the layers it touches dirty; it is part of the
+    // graph's undo state (GraphSnapshot), and saved with the root graph.
+    const std::vector<AnimLayer>& animLayers() const;
+    // The table itself, which undo snapshots keep: it is never changed in place, so it stays what it was when taken.
+    // @scriptable ignore=true
+    std::shared_ptr<const std::vector<AnimLayer>> sharedAnimLayers() const { return root().animLayers_; }
+    // @scriptable ignore=true
+    const AnimLayer* findAnimLayer(std::uint32_t id) const;
+    // The id of the layer of that name, 0 when there is none.
+    std::uint32_t animLayerId(const std::string& name) const;
+    // Adds a layer at the top and returns its id. The name is made unique ("Layer 2" for a second "Layer"); an empty one becomes "Layer".
+    std::uint32_t addAnimLayer(const std::string& name, AnimLayerMode mode = AnimLayerMode::automatic);
+    // Removes the layer and every parameter's animation on it, in every network of the tree.
+    void removeAnimLayer(std::uint32_t id);
+    // Throws std::runtime_error for an empty name or one another layer has.
+    void renameAnimLayer(std::uint32_t id, const std::string& name);
+    // Moves the layer to `index` in the table (0 is the bottom, clamped to the table).
+    void moveAnimLayer(std::uint32_t id, int index);
+    void setAnimLayerMode(std::uint32_t id, AnimLayerMode mode);
+    void setAnimLayerWeight(std::uint32_t id, float weight);
+    // Keys for the weight (empty keys: back to the plain weight).
+    void setAnimLayerWeightKeys(std::uint32_t id, std::vector<Keyframe> keys);
+    void setAnimLayerMuted(std::uint32_t id, bool muted);
+    void setAnimLayerSolo(std::uint32_t id, bool solo);
+    void setAnimLayerLocked(std::uint32_t id, bool locked);
+    // Makes the table this one, as a load or an undo does: ids, names and order as given.
+    void setAnimLayers(std::vector<AnimLayer> layers);
+    // Whether the layer combines at all now: not muted, and soloed when any layer is.
+    bool animLayerApplies(std::uint32_t id) const;
+    // Where keys go: an editor's choice, saved with the root graph but not part of undo. 0 is the base. Setting an id not in the table throws.
+    std::uint32_t activeAnimLayer() const;
+    void setActiveAnimLayer(std::uint32_t id);
+    // How the parameter combines on an automatic layer, from its "combine:" tag (add, multiply, override); without one a choice is override
+    // and anything else add.
+    ParamCombine paramCombine(NodeId id, const std::string& name) const;
+    // The parameter's value at time t from the base and the applying layers below `layer` (`layer` 0: the base alone).
+    float paramValueBelowLayer(NodeId id, const std::string& name, std::uint32_t layer, double t);
+    // The value to key on `layer` (0: the base) at time t so that the parameter shows `wanted` there. False, with the reason, when there is
+    // none: the layer does not apply, its weight is 0 (or off for a discrete parameter), its mode cannot reach the value, or a layer above it
+    // that applies animates the parameter too. Locked layers are the caller's to refuse.
+    // @scriptable out=value,why
+    bool layerValueFor(NodeId id, const std::string& name, std::uint32_t layer, float wanted, double t, float& value, std::string& why);
+
 private:
     std::shared_ptr<void> lifetime_ = std::make_shared<char>();
     std::uint64_t generation_ = 0;
@@ -445,7 +492,9 @@ private:
     // A parameter read through a path is evaluated without writing anything (no resolved value, no evaluating_), so networks that cook
     // on other threads can be read; the visits span networks so a cycle through several of them is found.
     using PathVisits = std::set<std::tuple<const Network*, NodeId, std::string>>;
-    float quietParamValue(NodeId id, const std::string& name, double time, PathVisits& visiting) const;
+    // `below`: stack only the layers below this one (0: the base alone); allAnimLayers stacks them all.
+    static constexpr std::uint32_t allAnimLayers = 0xFFFFFFFFu;
+    float quietParamValue(NodeId id, const std::string& name, double time, PathVisits& visiting, std::uint32_t below = allAnimLayers) const;
     float quietSymbol(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const;
     bool paramFollowsTime(NodeId id, const std::string& name, PathVisits& visiting) const;
     bool symbolFollowsTime(NodeId owner, const std::string& symbol, PathVisits& visiting) const;
@@ -487,6 +536,20 @@ private:
     void markDownstream(NodeId id, std::unordered_set<NodeId>& seen);
     // A subnet's `parent.x` expressions follow the owner's parameters, so its cache goes stale with the owner's.
     void invalidateTimeCache();
+    // The animation layer table, the next layer id and the active layer: only the root's are used. A table is never changed in place, so
+    // undo snapshots share it until it changes.
+    std::shared_ptr<const std::vector<AnimLayer>> animLayers_ = std::make_shared<const std::vector<AnimLayer>>();
+    std::uint32_t nextAnimLayerId_ = 1;
+    std::uint32_t activeAnimLayer_ = 0;
+    AnimLayer& editAnimLayer(std::uint32_t id, std::vector<AnimLayer>& table);
+    void replaceAnimLayers(std::vector<AnimLayer> table, std::uint32_t touched);
+    void markAnimLayerUsers(std::uint32_t layer);
+    // The compiled expressions of the base and of every layer, and whether a layer's keys or keyed weight make the parameter follow time.
+    static std::vector<const KernelSpec*> expressionSpecsOf(const Node::FloatParam& p);
+    bool layerKeysFollowTime(const Node::FloatParam& p) const;
+    template <typename LayerValue>
+    float stackAnimLayers(NodeId id, const std::string& name, const Node::FloatParam& p, float base, double time, std::uint32_t below,
+                          LayerValue layerValue) const;
     NodeId nextId_ = 1;
     uint32_t nextUid_ = 1;   // only the root's is used
     std::uint64_t topologyRevision_ = 0;

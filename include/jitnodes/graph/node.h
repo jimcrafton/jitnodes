@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -189,8 +190,30 @@ public:
     const std::string& expression(const std::string& name) const;
     void setKeyframes(const std::string& name, std::vector<Keyframe> keys);
     const std::vector<Keyframe>& keyframes(const std::string& name) const;
+    // Clears the base's expression and keys and the parameter's animation on every animation layer.
     void clearAnimation(const std::string& name);
+    // Driven by anything: the base's expression or keys, or an animation layer.
     bool isAnimated(const std::string& name) const;
+
+    // Animation layers (docs/animLayers.md): a parameter may have keys or an expression on any layer of its root network's table, which
+    // combine on top of the base (its value, keys or expression: what setExpression and setKeyframes set). `layer` is a table id, never 0
+    // (the base): that throws std::runtime_error. Setting keys replaces the layer's expression and the reverse; empty keys or text remove the
+    // parameter from that layer. The node does not check that the layer is in the table (it may be outside any network).
+    void setLayerKeyframes(const std::string& name, std::uint32_t layer, std::vector<Keyframe> keys);
+    void setLayerExpression(const std::string& name, std::uint32_t layer, const std::string& text);
+    const std::vector<Keyframe>& layerKeyframes(const std::string& name, std::uint32_t layer) const;
+    const std::string& layerExpression(const std::string& name, std::uint32_t layer) const;
+    void clearLayerAnimation(const std::string& name, std::uint32_t layer);
+    // The layers the parameter has animation on, in the order they were added (the table's order is what counts when they combine).
+    std::vector<std::uint32_t> animLayersOf(const std::string& name) const;
+    // Whether any parameter has animation on `layer` (0: on any layer).
+    bool usesAnimLayer(std::uint32_t layer = 0) const;
+    // Moves every parameter's animation from layer `from` to `to` for each entry; a layer not in `ids` stays. Used by paste.
+    // @scriptable ignore=true
+    void remapAnimLayers(const std::map<std::uint32_t, std::uint32_t>& ids);
+    // Hands each expression (the base's and every layer's) to `rewrite` and sets the result when it differs.
+    // @scriptable ignore=true
+    void rewriteExpressions(const std::function<std::string(const std::string&)>& rewrite);
     // The names of the nodes this node's expressions read (`line1` for `line1.length`, `parent` for `parent.amount` or a ramp's
     // parent reference): what must still be found by that name for them to work.
     const std::set<std::string>& referencedNodes() const { return referencedNodes_; }
@@ -408,10 +431,18 @@ private:
 
     // Almost every parameter is a plain number, and nodes are made by the thousand, so the expression and keys live out of line.
     struct FloatParam {
+        // The parameter's animation on one animation layer: keys or an expression, as the base has.
+        struct LayerAnimation {
+            std::uint32_t layer = 0;
+            std::string expression;
+            KernelSpec expressionSpec;
+            std::vector<Keyframe> keys;
+        };
         struct Animation {
             std::string expression;
             KernelSpec expressionSpec;
             std::vector<Keyframe> keys;
+            std::vector<LayerAnimation> layers;
         };
         FloatParam() = default;
         FloatParam(const FloatParam& other)
@@ -434,15 +465,39 @@ private:
         const std::vector<std::string>& tagList() const { return tags ? *tags : emptyTags(); }
         static const std::vector<std::string>& emptyTags() { static const std::vector<std::string> none; return none; }
         std::unique_ptr<Animation> animation;
-        bool animated() const { return animation && (!animation->expression.empty() || !animation->keys.empty()); }
+        bool animated() const { return animation && (!animation->expression.empty() || !animation->keys.empty() || !animation->layers.empty()); }
+        bool baseAnimated() const { return animation && (!animation->expression.empty() || !animation->keys.empty()); }
         const std::string& expression() const { return animation ? animation->expression : emptyText(); }
         const KernelSpec& expressionSpec() const { return animation ? animation->expressionSpec : emptySpec(); }
         const std::vector<Keyframe>& keys() const { return animation ? animation->keys : emptyKeys(); }
+        const std::vector<LayerAnimation>& layers() const { return animation ? animation->layers : emptyLayers(); }
+        const LayerAnimation* layer(std::uint32_t id) const {
+            for (const LayerAnimation& entry : layers()) {
+                if (entry.layer == id) {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        }
         Animation& edit() {
             if (!animation) animation = std::make_unique<Animation>();
             return *animation;
         }
         void clear() { animation.reset(); }
+        // Drops the base's expression and keys and keeps the layers' animation.
+        void clearBase() {
+            if (!animation) {
+                return;
+            }
+            if (animation->layers.empty()) {
+                animation.reset();
+                return;
+            }
+            animation->expression.clear();
+            animation->expressionSpec = KernelSpec();
+            animation->keys.clear();
+        }
+        static const std::vector<LayerAnimation>& emptyLayers() { static const std::vector<LayerAnimation> none; return none; }
         static const std::string& emptyText() { static const std::string none; return none; }
         static const KernelSpec& emptySpec() { static const KernelSpec none; return none; }
         static const std::vector<Keyframe>& emptyKeys() { static const std::vector<Keyframe> none; return none; }

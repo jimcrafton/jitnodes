@@ -49,6 +49,8 @@ void Node::declareTransformParams() {
     }
     tagParam("sx", "unit:0.01");
     tagParam("sy", "unit:0.01");
+    tagParam("sx", "combine:multiply");
+    tagParam("sy", "combine:multiply");
     for (const char* length : {"tx", "ty", "px", "py"}) {
         tagParam(length, "quantity:length");
     }
@@ -250,11 +252,14 @@ void Node::setFloat(const std::string& name, float value) {
     FloatParam& p = floatParam(name);
     if (p.value == value) return;
     p.value = value;
-    if (p.animated()) {
+    if (p.baseAnimated()) {
         touch();
         return;
     }
-    p.resolved = value;
+    // A value with animation layers on top is their base: the result changes, and the next evaluation works it out.
+    if (!p.animated()) {
+        p.resolved = value;
+    }
     markChanged(false);
 }
 
@@ -369,7 +374,7 @@ void Node::setExpression(const std::string& name, const std::string& text) {
     KernelSpec spec;
     if (!text.empty()) spec = parseWrangle("__result = " + text + ";", {});
     if (text.empty()) {
-        p.clear();
+        p.clearBase();
         p.resolved = p.value;
     } else {
         FloatParam::Animation& a = p.edit();
@@ -387,7 +392,7 @@ void Node::setKeyframes(const std::string& name, std::vector<Keyframe> keys) {
     FloatParam& p = floatParam(name);
     sortKeyframes(keys);
     if (keys.empty()) {
-        p.clear();
+        p.clearBase();
         p.resolved = p.value;
     } else {
         FloatParam::Animation& a = p.edit();
@@ -412,11 +417,151 @@ void Node::clearAnimation(const std::string& name) {
 
 bool Node::isAnimated(const std::string& name) const { return floatParam(name).animated(); }
 
+namespace {
+
+void requireLayer(std::uint32_t layer, const std::string& name) {
+    if (layer == 0) {
+        throw std::runtime_error("parameter '" + name + "': layer 0 is the base; set its keys or expression directly");
+    }
+}
+
+}  // namespace
+
+void Node::setLayerKeyframes(const std::string& name, std::uint32_t layer, std::vector<Keyframe> keys) {
+    requireLayer(layer, name);
+    if (keys.empty()) {
+        clearLayerAnimation(name, layer);
+        return;
+    }
+    FloatParam& p = floatParam(name);
+    sortKeyframes(keys);
+    std::vector<FloatParam::LayerAnimation>& layers = p.edit().layers;
+    auto found = std::find_if(layers.begin(), layers.end(), [layer](const FloatParam::LayerAnimation& entry) { return entry.layer == layer; });
+    if (found == layers.end()) {
+        layers.emplace_back();
+        found = std::prev(layers.end());
+        found->layer = layer;
+    }
+    found->keys = std::move(keys);
+    found->expression.clear();
+    found->expressionSpec = KernelSpec();
+    rebuildReferences();
+    markChanged();
+}
+
+void Node::setLayerExpression(const std::string& name, std::uint32_t layer, const std::string& text) {
+    requireLayer(layer, name);
+    if (text.empty()) {
+        clearLayerAnimation(name, layer);
+        return;
+    }
+    FloatParam& p = floatParam(name);
+    KernelSpec spec = parseWrangle("__result = " + text + ";", {});
+    std::vector<FloatParam::LayerAnimation>& layers = p.edit().layers;
+    auto found = std::find_if(layers.begin(), layers.end(), [layer](const FloatParam::LayerAnimation& entry) { return entry.layer == layer; });
+    if (found == layers.end()) {
+        layers.emplace_back();
+        found = std::prev(layers.end());
+        found->layer = layer;
+    }
+    found->expression = text;
+    found->expressionSpec = std::move(spec);
+    found->keys.clear();
+    rebuildReferences();
+    markChanged();
+}
+
+const std::vector<Keyframe>& Node::layerKeyframes(const std::string& name, std::uint32_t layer) const {
+    const FloatParam::LayerAnimation* found = floatParam(name).layer(layer);
+    return found != nullptr ? found->keys : FloatParam::emptyKeys();
+}
+
+const std::string& Node::layerExpression(const std::string& name, std::uint32_t layer) const {
+    const FloatParam::LayerAnimation* found = floatParam(name).layer(layer);
+    return found != nullptr ? found->expression : FloatParam::emptyText();
+}
+
+void Node::clearLayerAnimation(const std::string& name, std::uint32_t layer) {
+    FloatParam& p = floatParam(name);
+    if (p.layer(layer) == nullptr) {
+        return;
+    }
+    std::vector<FloatParam::LayerAnimation>& layers = p.animation->layers;
+    layers.erase(std::remove_if(layers.begin(), layers.end(), [layer](const FloatParam::LayerAnimation& entry) { return entry.layer == layer; }),
+                 layers.end());
+    if (!p.animated()) {
+        p.clear();
+        p.resolved = p.value;
+    }
+    rebuildReferences();
+    markChanged();
+}
+
+std::vector<std::uint32_t> Node::animLayersOf(const std::string& name) const {
+    std::vector<std::uint32_t> ids;
+    for (const FloatParam::LayerAnimation& entry : floatParam(name).layers()) {
+        ids.push_back(entry.layer);
+    }
+    return ids;
+}
+
+bool Node::usesAnimLayer(std::uint32_t layer) const {
+    for (const auto& entry : floats_) {
+        for (const FloatParam::LayerAnimation& animation : entry.second.layers()) {
+            if (layer == 0 || animation.layer == layer) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void Node::remapAnimLayers(const std::map<std::uint32_t, std::uint32_t>& ids) {
+    bool changed = false;
+    for (auto& entry : floats_) {
+        if (!entry.second.animation) {
+            continue;
+        }
+        for (FloatParam::LayerAnimation& animation : entry.second.animation->layers) {
+            const auto to = ids.find(animation.layer);
+            if (to != ids.end() && to->second != animation.layer) {
+                animation.layer = to->second;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        markChanged();
+    }
+}
+
+void Node::rewriteExpressions(const std::function<std::string(const std::string&)>& rewrite) {
+    for (const std::string& param : floatNames()) {
+        const std::string& base = expression(param);
+        if (!base.empty()) {
+            const std::string rewritten = rewrite(base);
+            if (rewritten != base) {
+                setExpression(param, rewritten);
+            }
+        }
+        for (const std::uint32_t layer : animLayersOf(param)) {
+            const std::string& text = layerExpression(param, layer);
+            if (text.empty()) {
+                continue;
+            }
+            const std::string rewritten = rewrite(text);
+            if (rewritten != text) {
+                setLayerExpression(param, layer, rewritten);
+            }
+        }
+    }
+}
+
 void Node::rebuildReferences() {
     const std::set<std::string> before = std::move(referencedNodes_);
     referencedNodes_.clear();
-    for (const auto& [paramName, p] : floats_) {
-        for (const std::string& symbol : p.expressionSpec().channels) {
+    const auto addSymbols = [this](const KernelSpec& spec) {
+        for (const std::string& symbol : spec.channels) {
             if (isPathSymbol(symbol)) {
                 const std::optional<ParamPath> path = parseParamPath(symbol);
                 const std::string reference = path ? pathReference(*path) : std::string();
@@ -426,7 +571,15 @@ void Node::rebuildReferences() {
                 continue;
             }
             const size_t dot = symbol.find('.');
-            if (dot != std::string::npos) referencedNodes_.insert(symbol.substr(0, dot));
+            if (dot != std::string::npos) {
+                referencedNodes_.insert(symbol.substr(0, dot));
+            }
+        }
+    };
+    for (const auto& [paramName, p] : floats_) {
+        addSymbols(p.expressionSpec());
+        for (const FloatParam::LayerAnimation& layer : p.layers()) {
+            addSymbols(layer.expressionSpec);
         }
     }
     // A path inside a subnet that leaves its network is, to the network around the subnet, a reference of the subnet node.
@@ -650,6 +803,26 @@ void Node::setTransformOffset(const Matrix2D&) {
     throw std::runtime_error("node '" + name_ + "' (" + typeName_ + ") has no transform offset");
 }
 
+namespace {
+
+bool sameKeys(const std::vector<Keyframe>& a, const std::vector<Keyframe>& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+        const Keyframe& k = a[i];
+        const Keyframe& l = b[i];
+        if (k.time != l.time || !FieldTransfer::sameNumber(k.value, l.value) || k.interp != l.interp || k.tangent != l.tangent ||
+            !FieldTransfer::sameNumber(k.inSlope, l.inSlope) || !FieldTransfer::sameNumber(k.outSlope, l.outSlope) ||
+            !FieldTransfer::sameNumber(k.inInfluence, l.inInfluence) || !FieldTransfer::sameNumber(k.outInfluence, l.outInfluence)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
 bool Node::hasSameStateAs(const Node& other) const {
     if (&other == this) {
         return true;
@@ -672,12 +845,13 @@ bool Node::hasSameStateAs(const Node& other) const {
             x.keys().size() != y.keys().size()) {
             return false;
         }
-        for (size_t i = 0; i < x.keys().size(); ++i) {
-            const Keyframe& k = x.keys()[i];
-            const Keyframe& l = y.keys()[i];
-            if (k.time != l.time || !FieldTransfer::sameNumber(k.value, l.value) || k.interp != l.interp || k.tangent != l.tangent ||
-                !FieldTransfer::sameNumber(k.inSlope, l.inSlope) || !FieldTransfer::sameNumber(k.outSlope, l.outSlope) ||
-                !FieldTransfer::sameNumber(k.inInfluence, l.inInfluence) || !FieldTransfer::sameNumber(k.outInfluence, l.outInfluence)) {
+        if (!sameKeys(x.keys(), y.keys()) || x.layers().size() != y.layers().size()) {
+            return false;
+        }
+        for (size_t i = 0; i < x.layers().size(); ++i) {
+            const FloatParam::LayerAnimation& m = x.layers()[i];
+            const FloatParam::LayerAnimation& n = y.layers()[i];
+            if (m.layer != n.layer || m.expression != n.expression || !sameKeys(m.keys, n.keys)) {
                 return false;
             }
         }

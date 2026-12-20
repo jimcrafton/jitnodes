@@ -213,6 +213,11 @@ void Network::clear() {
     suffixHint_.clear();
     nextId_ = 1;
     if (!parent_) nextUid_ = 1;
+    if (!parent_) {
+        animLayers_ = std::make_shared<const std::vector<AnimLayer>>();
+        nextAnimLayerId_ = 1;
+        activeAnimLayer_ = 0;
+    }
     displayNode_ = invalidNodeId;
     evaluating_.clear();
     if (hadOutward && parent_ != nullptr && parent_->hasNode(owner_)) {
@@ -421,12 +426,8 @@ std::string editPaths(const std::string& expression, const std::function<bool(Pa
 
 void Network::rewritePathsInto(NodeId id, int depth, const std::map<std::string, std::string>& renames) {
     Node& n = *slot(id).node;
-    for (const std::string& param : n.floatNames()) {
-        const std::string& expression = n.expression(param);
-        if (expression.empty()) {
-            continue;
-        }
-        const std::string rewritten = editPaths(expression, [&](ParamPath& path) {
+    n.rewriteExpressions([&](const std::string& expression) {
+        return editPaths(expression, [&](ParamPath& path) {
             if (path.up != depth + 1 || path.nodes.empty()) {
                 return false;
             }
@@ -437,10 +438,7 @@ void Network::rewritePathsInto(NodeId id, int depth, const std::map<std::string,
             path.nodes.front() = it->second;
             return true;
         });
-        if (rewritten != expression) {
-            n.setExpression(param, rewritten);
-        }
-    }
+    });
     Network* child = n.isAssetInstance() ? nullptr : n.childNetwork();
     if (child != nullptr) {
         for (NodeId inner : child->nodeIds()) {
@@ -452,12 +450,8 @@ void Network::rewritePathsInto(NodeId id, int depth, const std::map<std::string,
 void Network::rewritePathsTo(const Network& renamed, NodeId renamedId, const std::string& newName) {
     for (NodeId id : nodeIds()) {
         Node& n = *slot(id).node;
-        for (const std::string& param : n.floatNames()) {
-            const std::string& expression = n.expression(param);
-            if (expression.empty()) {
-                continue;
-            }
-            const std::string rewritten = editPaths(expression, [&](ParamPath& path) {
+        n.rewriteExpressions([&](const std::string& expression) {
+            return editPaths(expression, [&](ParamPath& path) {
                 std::vector<PathStop> steps;
                 walkPath(id, path, steps);
                 bool changed = false;
@@ -469,10 +463,7 @@ void Network::rewritePathsTo(const Network& renamed, NodeId renamedId, const std
                 }
                 return changed;
             });
-            if (rewritten != expression) {
-                n.setExpression(param, rewritten);
-            }
-        }
+        });
         Network* child = n.isAssetInstance() ? nullptr : n.childNetwork();
         if (child != nullptr) {
             child->rewritePathsTo(renamed, renamedId, newName);
@@ -521,12 +512,7 @@ std::pair<const Network*, NodeId> Network::pathTarget(NodeId from, const ParamPa
 
 void Network::rewriteSymbols(NodeId id, const std::map<std::string, std::string>& renames) {
     Node& n = *slot(id).node;
-    for (const std::string& param : n.floatNames()) {
-        const std::string& expression = n.expression(param);
-        if (expression.empty()) continue;
-        const std::string rewritten = renameReferences(expression, renames);
-        if (rewritten != expression) n.setExpression(param, rewritten);
-    }
+    n.rewriteExpressions([&](const std::string& expression) { return renameReferences(expression, renames); });
 }
 
 void Network::renameNode(NodeId id, const std::string& newName) {
@@ -853,9 +839,303 @@ float Network::paramValue(NodeId id, const std::string& name) {
         ~Guard() { set.erase(key); }
     } guard{evaluating_, key};
 
-    p.resolved = !p.keys().empty() ? evaluateKeyframes(p.keys(), time_)
-                                   : evaluateScalar(p.expressionSpec(),[&](const std::string& s) { return resolveSymbol(id, s); });
+    const auto resolve = [&](const std::string& s) { return resolveSymbol(id, s); };
+    float value = p.value;
+    if (!p.keys().empty()) {
+        value = evaluateKeyframes(p.keys(), time_);
+    } else if (!p.expression().empty()) {
+        value = evaluateScalar(p.expressionSpec(), resolve);
+    }
+    if (!p.layers().empty()) {
+        value = stackAnimLayers(id, name, p, value, time_, allAnimLayers, [&](const Node::FloatParam::LayerAnimation& layer) {
+            return layer.keys.empty() ? evaluateScalar(layer.expressionSpec, resolve) : evaluateKeyframes(layer.keys, time_);
+        });
+    }
+    p.resolved = value;
     return p.resolved;
+}
+
+template <typename LayerValue>
+float Network::stackAnimLayers(NodeId id, const std::string& name, const Node::FloatParam& p, float base, double time, std::uint32_t below,
+                               LayerValue layerValue) const {
+    if (below == 0) {
+        return base;
+    }
+    const std::vector<AnimLayer>& table = *root().animLayers_;
+    bool anySolo = false;
+    for (const AnimLayer& layer : table) {
+        anySolo = anySolo || layer.solo;
+    }
+    std::optional<ParamCombine> combine;
+    float value = base;
+    for (const AnimLayer& layer : table) {
+        if (layer.id == below) {
+            break;
+        }
+        if (layer.muted || (anySolo && !layer.solo)) {
+            continue;
+        }
+        const Node::FloatParam::LayerAnimation* own = p.layer(layer.id);
+        if (own == nullptr) {
+            continue;
+        }
+        if (!combine) {
+            combine = paramCombine(id, name);
+        }
+        value = combineAnimLayer(layer.mode, *combine, value, layerValue(*own), animLayerWeightAt(layer, time));
+    }
+    return value;
+}
+
+const std::vector<AnimLayer>& Network::animLayers() const { return *root().animLayers_; }
+
+const AnimLayer* Network::findAnimLayer(std::uint32_t id) const {
+    for (const AnimLayer& layer : animLayers()) {
+        if (layer.id == id) {
+            return &layer;
+        }
+    }
+    return nullptr;
+}
+
+std::uint32_t Network::animLayerId(const std::string& name) const {
+    for (const AnimLayer& layer : animLayers()) {
+        if (layer.name == name) {
+            return layer.id;
+        }
+    }
+    return 0;
+}
+
+AnimLayer& Network::editAnimLayer(std::uint32_t id, std::vector<AnimLayer>& table) {
+    for (AnimLayer& layer : table) {
+        if (layer.id == id) {
+            return layer;
+        }
+    }
+    throw std::runtime_error("no animation layer with id " + std::to_string(id));
+}
+
+void Network::markAnimLayerUsers(std::uint32_t layer) {
+    for (const auto& entry : slots_) {
+        Node& n = *entry.second.node;
+        if (n.usesAnimLayer(layer)) {
+            markDirty(entry.first, true);
+        }
+        if (Network* child = n.childNetwork()) {
+            child->markAnimLayerUsers(layer);
+        }
+    }
+    if (parent_ == nullptr) {
+        invalidateTimeCache();
+    }
+}
+
+void Network::replaceAnimLayers(std::vector<AnimLayer> table, std::uint32_t touched) {
+    Network& r = root();
+    r.animLayers_ = std::make_shared<const std::vector<AnimLayer>>(std::move(table));
+    r.markAnimLayerUsers(touched);
+}
+
+std::uint32_t Network::addAnimLayer(const std::string& name, AnimLayerMode mode) {
+    Network& r = root();
+    const std::string base = name.empty() ? std::string("Layer") : name;
+    std::string unique = base;
+    for (int n = 2; animLayerId(unique) != 0; ++n) {
+        unique = base + " " + std::to_string(n);
+    }
+    std::vector<AnimLayer> table = animLayers();
+    AnimLayer layer;
+    layer.id = r.nextAnimLayerId_++;
+    layer.name = unique;
+    layer.mode = mode;
+    table.push_back(layer);
+    // No parameter has animation on a new layer, but a new layer that is not soloed hides the others while one of them is.
+    replaceAnimLayers(std::move(table), 0);
+    return layer.id;
+}
+
+void Network::removeAnimLayer(std::uint32_t id) {
+    std::vector<AnimLayer> table = animLayers();
+    const AnimLayer& gone = editAnimLayer(id, table);
+    table.erase(table.begin() + (&gone - table.data()));
+    const std::function<void(Network&)> strip = [&](Network& net) {
+        for (const NodeId nodeId : net.nodeIds()) {
+            Node& n = net.node(nodeId);
+            if (n.usesAnimLayer(id)) {
+                for (const std::string& param : n.floatNames()) {
+                    n.clearLayerAnimation(param, id);
+                }
+            }
+            if (Network* child = n.childNetwork()) {
+                strip(*child);
+            }
+        }
+    };
+    strip(root());
+    Network& r = root();
+    if (r.activeAnimLayer_ == id) {
+        r.activeAnimLayer_ = 0;
+    }
+    replaceAnimLayers(std::move(table), 0);
+}
+
+void Network::renameAnimLayer(std::uint32_t id, const std::string& name) {
+    if (name.empty()) {
+        throw std::runtime_error("an animation layer needs a name");
+    }
+    const std::uint32_t other = animLayerId(name);
+    if (other != 0 && other != id) {
+        throw std::runtime_error("there is already an animation layer named '" + name + "'");
+    }
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).name = name;
+    root().animLayers_ = std::make_shared<const std::vector<AnimLayer>>(std::move(table));
+}
+
+void Network::moveAnimLayer(std::uint32_t id, int index) {
+    std::vector<AnimLayer> table = animLayers();
+    AnimLayer& found = editAnimLayer(id, table);
+    const AnimLayer moving = found;
+    table.erase(table.begin() + (&found - table.data()));
+    const int at = std::clamp(index, 0, static_cast<int>(table.size()));
+    table.insert(table.begin() + at, moving);
+    replaceAnimLayers(std::move(table), id);
+}
+
+void Network::setAnimLayerMode(std::uint32_t id, AnimLayerMode mode) {
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).mode = mode;
+    replaceAnimLayers(std::move(table), id);
+}
+
+void Network::setAnimLayerWeight(std::uint32_t id, float weight) {
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).weight = weight;
+    replaceAnimLayers(std::move(table), id);
+}
+
+void Network::setAnimLayerWeightKeys(std::uint32_t id, std::vector<Keyframe> keys) {
+    std::vector<AnimLayer> table = animLayers();
+    sortKeyframes(keys);
+    editAnimLayer(id, table).weightKeys = std::move(keys);
+    replaceAnimLayers(std::move(table), id);
+}
+
+void Network::setAnimLayerMuted(std::uint32_t id, bool muted) {
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).muted = muted;
+    replaceAnimLayers(std::move(table), id);
+}
+
+void Network::setAnimLayerSolo(std::uint32_t id, bool solo) {
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).solo = solo;
+    replaceAnimLayers(std::move(table), 0);   // solo changes what every other layer does
+}
+
+void Network::setAnimLayerLocked(std::uint32_t id, bool locked) {
+    std::vector<AnimLayer> table = animLayers();
+    editAnimLayer(id, table).locked = locked;
+    root().animLayers_ = std::make_shared<const std::vector<AnimLayer>>(std::move(table));
+}
+
+void Network::setAnimLayers(std::vector<AnimLayer> layers) {
+    Network& r = root();
+    std::set<std::uint32_t> ids;
+    std::set<std::string> names;
+    for (const AnimLayer& layer : layers) {
+        if (layer.id == 0 || !ids.insert(layer.id).second) {
+            throw std::runtime_error("animation layer ids must be unique and not 0");
+        }
+        if (layer.name.empty() || !names.insert(layer.name).second) {
+            throw std::runtime_error("animation layer names must be unique and not empty");
+        }
+        r.nextAnimLayerId_ = std::max(r.nextAnimLayerId_, layer.id + 1);
+    }
+    if (ids.count(r.activeAnimLayer_) == 0) {
+        r.activeAnimLayer_ = 0;
+    }
+    replaceAnimLayers(std::move(layers), 0);
+}
+
+bool Network::animLayerApplies(std::uint32_t id) const {
+    const AnimLayer* layer = findAnimLayer(id);
+    if (layer == nullptr) {
+        throw std::runtime_error("no animation layer with id " + std::to_string(id));
+    }
+    if (layer->muted) {
+        return false;
+    }
+    for (const AnimLayer& other : animLayers()) {
+        if (other.solo) {
+            return layer->solo;
+        }
+    }
+    return true;
+}
+
+std::uint32_t Network::activeAnimLayer() const { return root().activeAnimLayer_; }
+
+void Network::setActiveAnimLayer(std::uint32_t id) {
+    if (id != 0 && findAnimLayer(id) == nullptr) {
+        throw std::runtime_error("no animation layer with id " + std::to_string(id));
+    }
+    root().activeAnimLayer_ = id;
+}
+
+ParamCombine Network::paramCombine(NodeId id, const std::string& name) const {
+    const Node& n = node(id);
+    if (const std::optional<std::string> tag = n.paramTagValue(name, "combine")) {
+        if (const std::optional<ParamCombine> combine = paramCombineFromName(*tag)) {
+            return *combine;
+        }
+    }
+    return n.paramKind(name) == ParamKind::choice ? ParamCombine::override : ParamCombine::add;
+}
+
+float Network::paramValueBelowLayer(NodeId id, const std::string& name, std::uint32_t layer, double t) {
+    if (layer != 0 && findAnimLayer(layer) == nullptr) {
+        throw std::runtime_error("no animation layer with id " + std::to_string(layer));
+    }
+    PathVisits visiting;
+    return quietParamValue(id, name, t, visiting, layer);
+}
+
+bool Network::layerValueFor(NodeId id, const std::string& name, std::uint32_t layer, float wanted, double t, float& value, std::string& why) {
+    const Node& n = node(id);
+    if (!n.hasFloat(name)) {
+        throw std::runtime_error("unknown parameter '" + name + "' on " + n.name());
+    }
+    const AnimLayer* target = nullptr;
+    if (layer != 0) {
+        target = findAnimLayer(layer);
+        if (target == nullptr) {
+            throw std::runtime_error("no animation layer with id " + std::to_string(layer));
+        }
+        if (!animLayerApplies(layer)) {
+            why = target->muted ? "the layer is muted" : "another layer is soloed";
+            return false;
+        }
+    }
+    const Node::FloatParam& p = n.floatParam(name);
+    bool above = layer == 0;
+    for (const AnimLayer& other : animLayers()) {
+        if (other.id == layer) {
+            above = true;
+            continue;
+        }
+        if (above && p.layer(other.id) != nullptr && animLayerApplies(other.id)) {
+            why = "layer '" + other.name + "' above it animates this parameter too";
+            return false;
+        }
+    }
+    if (target == nullptr) {
+        value = wanted;
+        return true;
+    }
+    const float below = paramValueBelowLayer(id, name, layer, t);
+    return invertAnimLayer(target->mode, paramCombine(id, name), below, wanted, animLayerWeightAt(*target, t), value, why);
 }
 
 float Network::paramValueAt(NodeId id, const std::string& name, double t) {
@@ -881,30 +1161,59 @@ void Network::evaluateParams(Node& n) {
 bool Network::paramDependsOnTime(NodeId id, const std::string& name, std::set<std::pair<NodeId, std::string>>& visiting) const {
     const Node& n = node(id);
     const Node::FloatParam& p = n.floatParam(name);
-    if (!p.keys().empty()) return true;
-    if (p.expression().empty() || !visiting.insert({id, name}).second) return false;
+    if (!p.keys().empty() || layerKeysFollowTime(p)) return true;
+    const std::vector<const KernelSpec*> specs = expressionSpecsOf(p);
+    if (specs.empty() || !visiting.insert({id, name}).second) return false;
     if (visiting.size() > maxExpressionDepth || stackHeadroom() < minimumStackHeadroom) return true;  // too deep to follow; treat as animated, which only costs recooks
-    for (const std::string& symbol : p.expressionSpec().channels) {
-        if (symbol == "time" || symbol == "frame") return true;
-        if (symbol == "pi") continue;
-        if (isPathSymbol(symbol)) {
-            PathVisits pathVisiting;
-            pathVisiting.insert({this, id, name});
-            if (symbolFollowsTime(id, symbol, pathVisiting)) return true;
-            continue;
+    for (const KernelSpec* spec : specs) {
+        for (const std::string& symbol : spec->channels) {
+            if (symbol == "time" || symbol == "frame") return true;
+            if (symbol == "pi") continue;
+            if (isPathSymbol(symbol)) {
+                PathVisits pathVisiting;
+                pathVisiting.insert({this, id, name});
+                if (symbolFollowsTime(id, symbol, pathVisiting)) return true;
+                continue;
+            }
+            const size_t dot = symbol.find('.');
+            if (dot != std::string::npos && symbol.compare(0, dot, "parent") == 0) {
+                const std::string param = symbol.substr(dot + 1);
+                std::set<std::pair<NodeId, std::string>> parentVisiting;
+                if (parent_ && parent_->node(owner_).hasFloat(param) && parent_->paramDependsOnTime(owner_, param, parentVisiting)) return true;
+                continue;
+            }
+            if (dot != std::string::npos) {
+                const NodeId target = findNode(symbol.substr(0, dot));
+                const std::string param = symbol.substr(dot + 1);
+                if (target != invalidNodeId && node(target).hasFloat(param) && paramDependsOnTime(target, param, visiting)) return true;
+            } else if (n.hasFloat(symbol) && paramDependsOnTime(id, symbol, visiting)) {
+                return true;
+            }
         }
-        const size_t dot = symbol.find('.');
-        if (dot != std::string::npos && symbol.compare(0, dot, "parent") == 0) {
-            const std::string param = symbol.substr(dot + 1);
-            std::set<std::pair<NodeId, std::string>> parentVisiting;
-            if (parent_ && parent_->node(owner_).hasFloat(param) && parent_->paramDependsOnTime(owner_, param, parentVisiting)) return true;
-            continue;
+    }
+    return false;
+}
+
+std::vector<const KernelSpec*> Network::expressionSpecsOf(const Node::FloatParam& p) {
+    std::vector<const KernelSpec*> specs;
+    if (!p.expression().empty()) {
+        specs.push_back(&p.expressionSpec());
+    }
+    for (const Node::FloatParam::LayerAnimation& layer : p.layers()) {
+        if (!layer.expression.empty()) {
+            specs.push_back(&layer.expressionSpec);
         }
-        if (dot != std::string::npos) {
-            const NodeId target = findNode(symbol.substr(0, dot));
-            const std::string param = symbol.substr(dot + 1);
-            if (target != invalidNodeId && node(target).hasFloat(param) && paramDependsOnTime(target, param, visiting)) return true;
-        } else if (n.hasFloat(symbol) && paramDependsOnTime(id, symbol, visiting)) {
+    }
+    return specs;
+}
+
+bool Network::layerKeysFollowTime(const Node::FloatParam& p) const {
+    for (const Node::FloatParam::LayerAnimation& layer : p.layers()) {
+        if (!layer.keys.empty()) {
+            return true;
+        }
+        const AnimLayer* row = findAnimLayer(layer.layer);
+        if (row != nullptr && !row->weightKeys.empty()) {
             return true;
         }
     }
@@ -926,14 +1235,18 @@ float Network::pathValue(NodeId owner, const std::string& symbol, double time, P
     return target.quietParamValue(id, path->param, time, visiting);
 }
 
-float Network::quietParamValue(NodeId id, const std::string& name, double time, PathVisits& visiting) const {
+float Network::quietParamValue(NodeId id, const std::string& name, double time, PathVisits& visiting, std::uint32_t below) const {
     const Node& n = node(id);
     const Node::FloatParam& p = n.floatParam(name);
     if (!p.animated()) {
         return p.value;
     }
-    if (!p.keys().empty()) {
+    const bool layered = !p.layers().empty() && below != 0;
+    if (!p.keys().empty() && !layered) {
         return evaluateKeyframes(p.keys(), time);
+    }
+    if (!p.baseAnimated() && !layered) {
+        return p.value;
     }
     if (visiting.size() >= maxExpressionDepth || stackHeadroom() < minimumStackHeadroom) {
         throw std::runtime_error("parameter expressions refer to each other too deeply at " + n.name() + "." + name);
@@ -942,7 +1255,18 @@ float Network::quietParamValue(NodeId id, const std::string& name, double time, 
     if (!visiting.insert(key).second) {
         throw std::runtime_error("parameter expression cycle at " + n.name() + "." + name);
     }
-    const float value = evaluateScalar(p.expressionSpec(), [&](const std::string& s) { return quietSymbol(id, s, time, visiting); });
+    const auto resolve = [&](const std::string& s) { return quietSymbol(id, s, time, visiting); };
+    float value = p.value;
+    if (!p.keys().empty()) {
+        value = evaluateKeyframes(p.keys(), time);
+    } else if (!p.expression().empty()) {
+        value = evaluateScalar(p.expressionSpec(), resolve);
+    }
+    if (layered) {
+        value = stackAnimLayers(id, name, p, value, time, below, [&](const Node::FloatParam::LayerAnimation& layer) {
+            return layer.keys.empty() ? evaluateScalar(layer.expressionSpec, resolve) : evaluateKeyframes(layer.keys, time);
+        });
+    }
     visiting.erase(key);
     return value;
 }
@@ -982,18 +1306,21 @@ float Network::quietSymbol(NodeId owner, const std::string& symbol, double time,
 
 bool Network::paramFollowsTime(NodeId id, const std::string& name, PathVisits& visiting) const {
     const Node::FloatParam& p = node(id).floatParam(name);
-    if (!p.keys().empty()) {
+    if (!p.keys().empty() || layerKeysFollowTime(p)) {
         return true;
     }
-    if (p.expression().empty() || !visiting.insert(std::make_tuple(this, id, name)).second) {
+    const std::vector<const KernelSpec*> specs = expressionSpecsOf(p);
+    if (specs.empty() || !visiting.insert(std::make_tuple(this, id, name)).second) {
         return false;
     }
     if (visiting.size() > maxExpressionDepth || stackHeadroom() < minimumStackHeadroom) {
         return true;
     }
-    for (const std::string& symbol : p.expressionSpec().channels) {
-        if (symbolFollowsTime(id, symbol, visiting)) {
-            return true;
+    for (const KernelSpec* spec : specs) {
+        for (const std::string& symbol : spec->channels) {
+            if (symbolFollowsTime(id, symbol, visiting)) {
+                return true;
+            }
         }
     }
     return false;

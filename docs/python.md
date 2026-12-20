@@ -295,7 +295,11 @@ Asset definitions, the asset library and the rules for asset scripts (the C++ si
   `node.set_keyframes("count", [k1, k2])` animates a parameter. `KeySlopes` holds a key's effective in / out slopes. The
   helpers `keySlopes`, `makeBezier` and `easeKey` are free functions and are not bound (scriptgen binds members of marked
   classes only); applications expose them their own way (curvy: `doc.ease_keys`, `doc.key_handles`).
-* Enums: `AttribClass`, `AttribType`, `PrimKind`, `KeyInterp` (for example `KeyInterp.smooth`, `KeyInterp.bezier`), `KeyTangent`.
+* Enums: `AttribClass`, `AttribType`, `PrimKind`, `KeyInterp` (for example `KeyInterp.smooth`, `KeyInterp.bezier`), `KeyTangent`,
+  `AnimLayerMode`, `ParamCombine`.
+* `AnimLayer` is a row of the animation layer table (`net.anim_layers()`): `id`, `name`, `mode`, `weight`, `weight_keys`, `muted`, `solo`,
+  `locked`. The table is edited through the network (`add_anim_layer`, `set_anim_layer_weight`, ...) and a parameter's animation on a layer
+  through its node (`set_layer_keyframes`, `set_layer_expression`); see [animLayers.md](animLayers.md).
 
 ### The `python` node and `MutableGeometry`
 

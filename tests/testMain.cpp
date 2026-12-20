@@ -1702,7 +1702,7 @@ TEST(parameterTagsAPersonAddedSurviveSaveSnapshotAndPasteButTheDeclaredOnesAreNo
     Network net;
     const NodeId id = net.addNode("transform");
     Node& n = net.node(id);
-    CHECK(n.paramTags("sx") == std::vector<std::string>{"unit:0.01"} && n.userParamTags("sx").empty());
+    CHECK((n.paramTags("sx") == std::vector<std::string>{"unit:0.01", "combine:multiply"}) && n.userParamTags("sx").empty());
 
     n.addSpareFloat("mine", 1.0f);
     n.addParamTag("sx", "hot");
@@ -1710,7 +1710,7 @@ TEST(parameterTagsAPersonAddedSurviveSaveSnapshotAndPasteButTheDeclaredOnesAreNo
     n.addParamTag("sx", "hot");
     n.addParamTag("sx", "");
     n.setParamTags("mine", {"group:color", "channel:r", "group:color"});
-    CHECK((n.paramTags("sx") == std::vector<std::string>{"unit:0.01", "hot"}) && n.userParamTags("sx") == std::vector<std::string>{"hot"});
+    CHECK((n.paramTags("sx") == std::vector<std::string>{"unit:0.01", "combine:multiply", "hot"}) && n.userParamTags("sx") == std::vector<std::string>{"hot"});
     CHECK((n.paramTags("mine") == std::vector<std::string>{"group:color", "channel:r"}));
     CHECK(*n.paramTagValue("mine", "channel") == "r");
 
@@ -1737,7 +1737,7 @@ TEST(parameterTagsAPersonAddedSurviveSaveSnapshotAndPasteButTheDeclaredOnesAreNo
     restoreSnapshot(net, before, &after);
     CHECK(net.node(id).userParamTags("sx") == std::vector<std::string>{"hot"});
     restoreSnapshot(net, after, &before);   // a snapshot without ptags clears what was gained since
-    CHECK(net.node(id).userParamTags("sx").empty() && net.node(id).paramTags("sx") == std::vector<std::string>{"unit:0.01"});
+    CHECK(net.node(id).userParamTags("sx").empty() && (net.node(id).paramTags("sx") == std::vector<std::string>{"unit:0.01", "combine:multiply"}));
     restoreSnapshot(net, before, &after);
 
     const std::vector<NodeId> pasted = pasteNodes(net, clipsFromText(clipsToText({copyNode(net, id)})));
@@ -11764,6 +11764,279 @@ TEST(savingAnAssetDatesIt) {
     CHECK(definition.created == "2020-01-02");
     AssetLibrary::instance().uninstall("datedAsset");
     std::filesystem::remove(path);
+}
+
+// Animation layers (docs/animLayers.md).
+
+TEST(animLayerModesCombineAndTheirInversesGiveTheWantedValueBack) {
+    const ParamCombine add = ParamCombine::add;
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::add, add, 10.0f, 4.0f, 1.0f), 14.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::add, add, 10.0f, 4.0f, 0.5f), 12.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::subtract, add, 10.0f, 4.0f, 1.0f), 6.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::replace, add, 10.0f, 4.0f, 0.5f), 7.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::multiply, add, 10.0f, 4.0f, 0.5f), 20.0f);   // the weight is a power: 10 * 4^0.5
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::divide, add, 10.0f, 4.0f, 1.0f), 2.5f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::divide, add, 10.0f, 0.0f, 1.0f), 10.0f);  // dividing by 0 holds what is below
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::min, add, 10.0f, 4.0f, 1.0f), 4.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::min, add, 10.0f, 14.0f, 1.0f), 10.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::max, add, 10.0f, 14.0f, 0.5f), 12.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::screen, add, 0.5f, 0.5f, 1.0f), 0.75f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::overlay, add, 0.25f, 0.5f, 1.0f), 0.25f);
+    // automatic follows the parameter: add, multiply for scale-like ones, and a discrete one is replaced with the weight read as on or off
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::automatic, add, 10.0f, 4.0f, 1.0f), 14.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::automatic, ParamCombine::multiply, 2.0f, 3.0f, 1.0f), 6.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::add, ParamCombine::override, 1.0f, 3.0f, 0.6f), 3.0f);
+    CHECK_NEAR(combineAnimLayer(AnimLayerMode::add, ParamCombine::override, 1.0f, 3.0f, 0.4f), 1.0f);
+
+    const AnimLayerMode modes[] = {AnimLayerMode::replace, AnimLayerMode::add, AnimLayerMode::subtract, AnimLayerMode::multiply,
+                                   AnimLayerMode::divide, AnimLayerMode::min, AnimLayerMode::max};
+    for (const AnimLayerMode mode : modes) {
+        for (const float weight : {1.0f, 0.5f}) {
+            for (const float wanted : {3.0f, -2.0f}) {
+                float value = 0.0f;
+                std::string why;
+                const bool ok = invertAnimLayer(mode, add, 5.0f, wanted, weight, value, why);
+                if (mode == AnimLayerMode::max) {
+                    CHECK(!ok && !why.empty());   // nothing raises 5 to 3 or -2 by taking the larger
+                    continue;
+                }
+                CHECK(ok);
+                CHECK(std::fabs(combineAnimLayer(mode, add, 5.0f, value, weight) - wanted) < 1e-3f);
+            }
+        }
+    }
+    for (const AnimLayerMode mode : {AnimLayerMode::screen, AnimLayerMode::overlay}) {
+        float value = 0.0f;
+        std::string why;
+        CHECK(invertAnimLayer(mode, add, 0.3f, 0.6f, 1.0f, value, why));
+        CHECK_NEAR(combineAnimLayer(mode, add, 0.3f, value, 1.0f), 0.6f);
+    }
+    float value = 0.0f;
+    std::string why;
+    CHECK(!invertAnimLayer(AnimLayerMode::add, add, 1.0f, 2.0f, 0.0f, value, why) && why.find("weight is 0") != std::string::npos);
+    CHECK(!invertAnimLayer(AnimLayerMode::multiply, add, 0.0f, 2.0f, 1.0f, value, why) && why.find("Multiply") != std::string::npos);
+    CHECK(!invertAnimLayer(AnimLayerMode::min, add, 1.0f, 2.0f, 1.0f, value, why) && why.find("Min") != std::string::npos);
+    CHECK(animLayerModeFromName(animLayerModeName(AnimLayerMode::overlay)) == AnimLayerMode::overlay && !animLayerModeFromName("blend"));
+}
+
+TEST(animationLayersStackOnTheBaseInTableOrderWithWeightMuteAndSolo) {
+    Network net;
+    const NodeId xf = net.addNode("transform", "mover");
+    Node& n = net.node(xf);
+    n.setFloat("tx", 10.0f);
+    const std::uint32_t offset = net.addAnimLayer("Offset");
+    const std::uint32_t take = net.addAnimLayer("Take", AnimLayerMode::replace);
+    CHECK(net.addAnimLayer("Offset") != offset && net.animLayers().back().name == "Offset 2");
+    net.removeAnimLayer(net.animLayers().back().id);
+    CHECK(net.animLayers().size() == 2 && net.animLayerId("Take") == take);
+
+    // A layer without animation for a parameter does nothing to it.
+    CHECK_NEAR(net.paramValue(xf, "tx"), 10.0f);
+    n.setLayerKeyframes("tx", offset, {{0.0, 0.0f, KeyInterp::linear}, {1.0, 4.0f, KeyInterp::linear}});
+    CHECK(n.isAnimated("tx") && n.keyframes("tx").empty() && n.animLayersOf("tx") == std::vector<std::uint32_t>{offset});
+    net.setTime(1.0);
+    CHECK_NEAR(net.paramValue(xf, "tx"), 14.0f);
+    CHECK(net.dependsOnTime(xf));
+    CHECK_NEAR(net.paramValueAt(xf, "tx", 0.5), 12.0f);
+
+    // The base may be keyed too; the layer adds to whatever it is.
+    n.setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 100.0f, KeyInterp::linear}});
+    CHECK_NEAR(net.paramValue(xf, "tx"), 104.0f);
+    n.setKeyframes("tx", {});
+    CHECK(!n.animLayersOf("tx").empty());   // clearing the base keeps the layers
+    CHECK_NEAR(net.paramValue(xf, "tx"), 14.0f);
+
+    // A replace layer above it takes over at its weight; the weight can be keyed.
+    n.setLayerExpression("tx", take, "50");
+    CHECK_NEAR(net.paramValue(xf, "tx"), 50.0f);
+    net.setAnimLayerWeight(take, 0.5f);
+    CHECK_NEAR(net.paramValue(xf, "tx"), 32.0f);
+    net.setAnimLayerWeightKeys(take, {{0.0, 0.0f, KeyInterp::linear}, {2.0, 1.0f, KeyInterp::linear}});
+    CHECK_NEAR(net.paramValue(xf, "tx"), 32.0f);
+    CHECK_NEAR(net.paramValueAt(xf, "tx", 2.0), 50.0f);
+    net.setAnimLayerWeightKeys(take, {});
+    // Order matters for replace: moved below the offset, the offset adds to it.
+    net.moveAnimLayer(take, 0);
+    CHECK(net.animLayers().front().id == take);
+    CHECK_NEAR(net.paramValue(xf, "tx"), 34.0f);
+    net.moveAnimLayer(take, 5);
+
+    net.setAnimLayerMuted(take, true);
+    CHECK(!net.animLayerApplies(take));
+    CHECK_NEAR(net.paramValue(xf, "tx"), 14.0f);
+    net.setAnimLayerMuted(take, false);
+    net.setAnimLayerSolo(take, true);
+    CHECK(!net.animLayerApplies(offset));
+    CHECK_NEAR(net.paramValue(xf, "tx"), 30.0f);   // 10 with only the replace layer at half weight
+    net.setAnimLayerSolo(take, false);
+
+    // Scale multiplies on an automatic layer; a choice is replaced, its weight read as on or off.
+    n.setLayerKeyframes("sx", offset, {{0.0, 2.0f, KeyInterp::linear}});
+    n.setFloat("sx", 3.0f);
+    CHECK(net.paramCombine(xf, "sx") == ParamCombine::multiply);
+    CHECK_NEAR(net.paramValue(xf, "sx"), 6.0f);
+    n.addSpareFloat("pick", 1.0f);
+    n.addParamTag("pick", "choices:a|b|c");
+    CHECK(net.paramCombine(xf, "pick") == ParamCombine::override);
+    n.setLayerKeyframes("pick", take, {{0.0, 2.0f, KeyInterp::constant}});
+    CHECK_NEAR(net.paramValue(xf, "pick"), 2.0f);   // a weight of 0.5 counts as on
+    net.setAnimLayerWeight(take, 0.4f);
+    CHECK_NEAR(net.paramValue(xf, "pick"), 1.0f);
+    net.setAnimLayerWeight(take, 1.0f);
+    CHECK_NEAR(net.paramValue(xf, "pick"), 2.0f);
+
+    // Removing a layer takes its animation off every parameter; the active layer falls back to the base.
+    net.setActiveAnimLayer(offset);
+    CHECK(net.activeAnimLayer() == offset);
+    net.removeAnimLayer(offset);
+    CHECK(net.activeAnimLayer() == 0 && n.animLayersOf("tx") == std::vector<std::uint32_t>{take} && !n.isAnimated("sx"));
+    bool threw = false;
+    try {
+        net.setActiveAnimLayer(offset);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    threw = false;
+    try {
+        n.setLayerKeyframes("tx", 0, {{0.0, 1.0f, KeyInterp::linear}});
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+TEST(aParametersLayeredAnimationIsCookedAndReadByExpressions) {
+    Network net;
+    const NodeId circle = net.addNode("circle", "c");
+    const NodeId xf = net.addNode("transform", "mover");
+    net.connect(circle, xf);
+    const NodeId reader = net.addNode("transform", "reader");
+    net.node(reader).setExpression("ty", "mover.tx * 2");
+    const std::uint32_t wiggle = net.addAnimLayer("Wiggle");
+    net.node(xf).setLayerExpression("tx", wiggle, "time * 10");
+    CHECK(net.dependsOnTime(xf) && net.dependsOnTime(reader));
+    net.setTime(0.5);
+    net.cook(xf);
+    CHECK_NEAR(net.node(xf).getFloat("tx"), 5.0f);
+    CHECK_NEAR(net.paramValue(reader, "ty"), 10.0f);
+
+    // Muting the layer recooks what uses it.
+    net.setAnimLayerMuted(wiggle, true);
+    CHECK(net.node(xf).dirty());
+    net.cook(xf);
+    CHECK_NEAR(net.node(xf).getFloat("tx"), 0.0f);
+    net.setAnimLayerMuted(wiggle, false);
+
+    // A rename follows into layer expressions as into the base's.
+    net.renameNode(xf, "shifter");
+    CHECK(net.node(reader).expression("ty") == "shifter.tx * 2");
+    net.node(xf).setLayerExpression("ty", wiggle, "c.radius");
+    net.renameNode(circle, "disc");
+    CHECK(net.node(xf).layerExpression("ty", wiggle) == "disc.radius");
+    CHECK(net.node(xf).referencedNodes().count("disc") == 1);
+
+    // Inside a subnet the root's table is the one that counts.
+    const NodeId sub = net.addNode("subnet", "sub");
+    Network& inner = *net.node(sub).childNetwork();
+    const NodeId deep = inner.addNode("transform", "deep");
+    CHECK(inner.animLayers().size() == 1 && inner.animLayerId("Wiggle") == wiggle);
+    inner.node(deep).setLayerKeyframes("rot", wiggle, {{0.0, 30.0f, KeyInterp::linear}});
+    CHECK_NEAR(inner.paramValue(deep, "rot"), 30.0f);
+    net.removeAnimLayer(wiggle);
+    CHECK(!inner.node(deep).isAnimated("rot") && !net.node(xf).isAnimated("tx"));
+}
+
+TEST(layerValueForWorksOutWhatToKeyAndRefusesWhatCannotBeReached) {
+    Network net;
+    const NodeId xf = net.addNode("transform");
+    Node& n = net.node(xf);
+    n.setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 10.0f, KeyInterp::linear}});
+    float value = 0.0f;
+    std::string why;
+    CHECK(net.layerValueFor(xf, "tx", 0, 7.0f, 0.5, value, why) && value == 7.0f);   // the base alone: the value itself
+
+    const std::uint32_t low = net.addAnimLayer("Low");
+    const std::uint32_t high = net.addAnimLayer("High", AnimLayerMode::multiply);
+    net.setAnimLayerWeight(low, 0.5f);
+    CHECK_NEAR(net.paramValueBelowLayer(xf, "tx", low, 0.5), 5.0f);
+    CHECK(net.layerValueFor(xf, "tx", low, 7.0f, 0.5, value, why));
+    CHECK_NEAR(value, 4.0f);   // (7 - 5) / 0.5
+    n.setLayerKeyframes("tx", low, {{0.5, value, KeyInterp::linear}});
+    CHECK_NEAR(net.paramValueAt(xf, "tx", 0.5), 7.0f);
+    CHECK_NEAR(net.paramValueBelowLayer(xf, "tx", high, 0.5), 7.0f);
+
+    CHECK(!net.layerValueFor(xf, "tx", 0, 3.0f, 0.5, value, why) && why.find("'Low'") != std::string::npos);   // a layer above animates it
+    CHECK(net.layerValueFor(xf, "tx", high, 14.0f, 0.5, value, why));
+    CHECK_NEAR(value, 2.0f);
+    net.setAnimLayerMuted(high, true);
+    CHECK(!net.layerValueFor(xf, "tx", high, 14.0f, 0.5, value, why) && why == "the layer is muted");
+    net.setAnimLayerMuted(high, false);
+    net.setAnimLayerWeight(high, 0.0f);
+    CHECK(!net.layerValueFor(xf, "tx", high, 14.0f, 0.5, value, why) && why.find("weight is 0") != std::string::npos);
+    net.setAnimLayerWeight(high, 1.0f);
+    n.setLayerKeyframes("tx", high, {{0.0, 1.0f, KeyInterp::linear}});
+    CHECK(!net.layerValueFor(xf, "tx", low, 1.0f, 0.5, value, why) && why.find("'High'") != std::string::npos);
+}
+
+TEST(animationLayersAreSavedUndoneCopiedAndPastedByName) {
+    Network net;
+    const NodeId xf = net.addNode("transform", "mover");
+    const std::string plain = saveNetwork(net);
+    CHECK(plain.find("animLayers") == std::string::npos && plain.find("layered") == std::string::npos);
+
+    const std::uint32_t walk = net.addAnimLayer("Walk", AnimLayerMode::add);
+    const std::uint32_t hop = net.addAnimLayer("Hop", AnimLayerMode::max);
+    net.setAnimLayerWeightKeys(hop, {{0.0, 0.0f, KeyInterp::linear}, {1.0, 1.0f, KeyInterp::smooth}});
+    net.setAnimLayerLocked(walk, true);
+    net.setActiveAnimLayer(hop);
+    Node& n = net.node(xf);
+    n.setLayerKeyframes("tx", walk, {{0.0, 1.0f, KeyInterp::linear}, {1.0, 2.0f, KeyInterp::bezier}});
+    n.setLayerExpression("ty", hop, "time * 3");
+    const std::string text = saveNetwork(net);
+    CHECK(text.find("animLayers") != std::string::npos && text.find("layered") != std::string::npos);
+
+    Network loaded;
+    loadNetwork(loaded, text);
+    CHECK(loaded.animLayers().size() == 2 && sameAnimLayer(loaded.animLayers()[0], net.animLayers()[0]) &&
+          sameAnimLayer(loaded.animLayers()[1], net.animLayers()[1]));
+    CHECK(loaded.activeAnimLayer() == hop && loaded.node(xf).hasSameStateAs(n));
+    CHECK(saveNetwork(loaded) == text);
+    CHECK(loaded.addAnimLayer("Next") == hop + 1);   // ids are not reused
+    loadNetwork(loaded, plain);
+    CHECK(loaded.animLayers().empty() && loaded.activeAnimLayer() == 0);
+
+    // Undo: the table and a parameter's layered animation.
+    History history(net);
+    history.commit("start");
+    net.setAnimLayerWeight(walk, 0.25f);
+    n.setLayerKeyframes("rot", walk, {{0.0, 45.0f, KeyInterp::linear}});
+    CHECK(history.commit("edit"));
+    const std::uint32_t extra = net.addAnimLayer("Extra");
+    CHECK(history.commit("add a layer"));
+    history.undo();
+    CHECK(net.findAnimLayer(extra) == nullptr && net.animLayers().size() == 2);
+    history.undo();
+    CHECK(net.findAnimLayer(walk)->weight == 1.0f && !net.node(xf).isAnimated("rot") && net.node(xf).isAnimated("tx"));
+    history.redo();
+    CHECK(net.findAnimLayer(walk)->weight == 0.25f && net.node(xf).animLayersOf("rot") == std::vector<std::uint32_t>{walk});
+    CHECK(net.activeAnimLayer() == hop);   // the active layer is the editor's choice, not an undo step
+
+    // Copy and paste: within the document the ids stay; elsewhere a layer is found by name or made.
+    const std::vector<NodeClip> clips = clipsFromText(clipsToText({copyNode(net, xf)}));
+    CHECK(clips.size() == 1 && clips[0].animLayers.size() == 2);
+    const NodeId same = pasteNodes(net, clips).front();
+    CHECK(net.node(same).animLayersOf("tx") == std::vector<std::uint32_t>{walk} && net.animLayers().size() == 2);
+
+    Network other;
+    const std::uint32_t otherFirst = other.addAnimLayer("First");
+    const std::uint32_t otherHop = other.addAnimLayer("Hop");
+    const NodeId pasted = pasteNodes(other, clips).front();
+    const std::uint32_t otherWalk = other.animLayerId("Walk");
+    CHECK(otherWalk != 0 && otherWalk != otherFirst && other.animLayers().size() == 3);
+    CHECK(other.findAnimLayer(otherWalk)->mode == AnimLayerMode::add && !other.findAnimLayer(otherWalk)->locked);
+    CHECK(other.node(pasted).animLayersOf("tx") == std::vector<std::uint32_t>{otherWalk});
+    CHECK(other.node(pasted).layerExpression("ty", otherHop) == "time * 3");
 }
 
 }  // namespace

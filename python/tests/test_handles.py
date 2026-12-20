@@ -265,6 +265,22 @@ class ValueTypesTest(unittest.TestCase):
         line.set_keyframes("count", [first, last])
         self.assertTrue(line.is_animated("count"))
 
+    def test_animation_layers_combine_on_top_of_a_parameter(self):
+        net = jn.Network()
+        xf = net.add_node("transform")
+        xf.tx = 10
+        walk = net.add_anim_layer("Walk")
+        key = jn.Keyframe()
+        key.value = 4.0
+        xf.set_layer_keyframes("tx", walk, [key])
+        self.assertEqual(net.param_value(xf, "tx"), 14.0)
+        self.assertEqual([layer.name for layer in net.anim_layers()], ["Walk"])
+        ok, value, why = net.layer_value_for(xf, "tx", walk, 20.0, 0.0)
+        self.assertEqual((ok, value), (True, 10.0))
+        net.set_anim_layer_muted(walk, True)
+        self.assertEqual(net.param_value(xf, "tx"), 10.0)
+        self.assertEqual(net.layer_value_for(xf, "tx", walk, 20.0, 0.0)[0], False)
+
 
 class OwnershipTest(unittest.TestCase):
     def test_a_node_keeps_the_network_a_script_made_alive(self):

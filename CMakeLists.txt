@@ -59,6 +59,7 @@ add_library(jitnodes STATIC
   src/audio/audioProgram.cpp
   src/audio/audioNodes.cpp
   src/graph/animation.cpp
+  src/graph/animLayers.cpp
   src/graph/node.cpp
   src/graph/network.cpp
   src/graph/builtinNodes.cpp

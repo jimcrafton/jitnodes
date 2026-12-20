@@ -509,18 +509,23 @@ size_t rewriteParentReferences(Network& child, const std::string& from, const st
         NodeId node;
         std::string param;
         std::string text;
+        std::uint32_t layer = 0;   // 0: the base's expression, else an animation layer's
     };
     std::vector<Edit> edits;
     for (NodeId id : child.nodeIds()) {
         const Node& c = child.node(id);
         for (const std::string& param : c.floatNames()) {
-            const std::string& expression = c.expression(param);
-            if (expression.empty()) {
-                continue;
-            }
-            std::string rewritten = replaceParentReference(expression, from, to);
-            if (rewritten != expression) {
-                edits.push_back({id, param, std::move(rewritten)});
+            std::vector<std::uint32_t> layers = c.animLayersOf(param);
+            layers.insert(layers.begin(), 0);
+            for (const std::uint32_t layer : layers) {
+                const std::string& expression = layer == 0 ? c.expression(param) : c.layerExpression(param, layer);
+                if (expression.empty()) {
+                    continue;
+                }
+                std::string rewritten = replaceParentReference(expression, from, to);
+                if (rewritten != expression) {
+                    edits.push_back({id, param, std::move(rewritten), layer});
+                }
             }
         }
     }
@@ -536,7 +541,11 @@ size_t rewriteParentReferences(Network& child, const std::string& from, const st
         }
     }
     for (const Edit& e : edits) {
-        child.node(e.node).setExpression(e.param, e.text);
+        if (e.layer == 0) {
+            child.node(e.node).setExpression(e.param, e.text);
+        } else {
+            child.node(e.node).setLayerExpression(e.param, e.layer, e.text);
+        }
     }
     for (const Edit& e : rampEdits) {
         child.node(e.node).setString(e.param, e.text);

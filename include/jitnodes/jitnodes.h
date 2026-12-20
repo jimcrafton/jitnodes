@@ -22,6 +22,7 @@
 #include "jitnodes/geo/svgExport.h"
 #include "jitnodes/geo/topology.h"
 #include "jitnodes/geo/trajectoryFit.h"
+#include "jitnodes/graph/animLayers.h"
 #include "jitnodes/graph/animation.h"
 #include "jitnodes/graph/assetDefinition.h"
 #include "jitnodes/graph/assetLibrary.h"

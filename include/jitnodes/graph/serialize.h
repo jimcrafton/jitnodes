@@ -242,6 +242,8 @@ struct GraphSnapshot {
     // Asset instances, whose contents change without a touch (a definition update); redone by every snapshot. A subnet's own edits are
     // logged as touches of the subnet node (Network::noteTouched), so it is redone only when touched. Shared while the same.
     std::shared_ptr<const std::vector<NodeId>> volatileNodes;
+    // The root's animation layer table (shared with the network while it is unchanged); none in a subnet's snapshot.
+    std::shared_ptr<const std::vector<AnimLayer>> animLayers;
 };
 
 // @scriptable ignore=true
@@ -260,6 +262,9 @@ struct NodeClip {
     std::string name;
     std::shared_ptr<const std::string> text;
     std::vector<std::string> inputNames;  // empty string for an unconnected input
+    // The animation layers the node and its contents have animation on, as the copied-from document has them. pasteNodes finds each in
+    // the receiving document (the same id and name, else the same name) or adds it there.
+    std::vector<AnimLayer> animLayers;
 };
 
 NodeClip copyNode(const Network& net, NodeId id);

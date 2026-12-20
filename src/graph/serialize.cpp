@@ -58,6 +58,35 @@ const char* interpName(KeyInterp i) {
     return "linear";
 }
 
+json5::value writeKeys(json5::builder& b, const std::vector<Keyframe>& keys) {
+    b.push_array();
+    for (const Keyframe& k : keys) {
+        b.push_object();
+        b["time"] = json5::value(k.time);
+        b["value"] = floatValue(k.value);
+        b["interp"] = b.new_string(interpName(k.interp));
+        // Only what differs from a new key, so files without bezier keys stay as they were.
+        const Keyframe plain;
+        if (k.tangent == KeyTangent::automatic) {
+            b["tangent"] = b.new_string("auto");
+        }
+        if (k.inSlope != plain.inSlope) {
+            b["inSlope"] = floatValue(k.inSlope);
+        }
+        if (k.inInfluence != plain.inInfluence) {
+            b["inInfluence"] = floatValue(k.inInfluence);
+        }
+        if (k.outSlope != plain.outSlope) {
+            b["outSlope"] = floatValue(k.outSlope);
+        }
+        if (k.outInfluence != plain.outInfluence) {
+            b["outInfluence"] = floatValue(k.outInfluence);
+        }
+        b += b.pop();
+    }
+    return b.pop();
+}
+
 KeyInterp parseInterp(const std::string& s) {
     if (s == "constant") return KeyInterp::constant;
     if (s == "linear") return KeyInterp::linear;
@@ -188,7 +217,43 @@ json5::value writeGeometry(json5::builder& b, const Geometry& g) {
     return b.pop();
 }
 
+json5::value writeAnimLayerList(json5::builder& b, const std::vector<AnimLayer>& layers) {
+    b.push_array();
+    const AnimLayer plain;
+    for (const AnimLayer& layer : layers) {
+        b.push_object();
+        b["id"] = json5::value(static_cast<double>(layer.id));
+        b["name"] = b.new_string(layer.name);
+        if (layer.mode != plain.mode) {
+            b["mode"] = b.new_string(animLayerModeName(layer.mode));
+        }
+        if (layer.weight != plain.weight) {
+            b["weight"] = floatValue(layer.weight);
+        }
+        if (!layer.weightKeys.empty()) {
+            b["weightKeys"] = writeKeys(b, layer.weightKeys);
+        }
+        for (auto [name, flag] : {std::pair<const char*, bool>{"muted", layer.muted}, {"solo", layer.solo}, {"locked", layer.locked}}) {
+            if (flag) {
+                b[name] = json5::value(1.0);
+            }
+        }
+        b += b.pop();
+    }
+    return b.pop();
+}
+
+void writeAnimLayers(json5::builder& b, const Network& net) {
+    b.push_object();
+    if (net.activeAnimLayer() != 0) {
+        b["active"] = json5::value(static_cast<double>(net.activeAnimLayer()));
+    }
+    b["layers"] = writeAnimLayerList(b, net.animLayers());
+    b["animLayers"] = b.pop();
+}
+
 // Adds fps/time/display/nodes to the currently open object. A subnet's fps is left out when it is its parent's (the reader takes the parent's).
+// The root graph adds its animation layer table when it has one.
 void writeGraphFields(json5::builder& b, const Network& net, bool includeTime) {
     requireStack("the graph");
     if (net.parent() == nullptr || net.parent()->fps() != net.fps()) {
@@ -196,6 +261,9 @@ void writeGraphFields(json5::builder& b, const Network& net, bool includeTime) {
     }
     if (includeTime) b["time"] = json5::value(net.time());
     b["display"] = json5::value(static_cast<double>(net.displayNode()));
+    if (net.parent() == nullptr && !net.animLayers().empty()) {
+        writeAnimLayers(b, net);
+    }
     b.push_array();
     for (NodeId id : net.nodeIds()) b += writeNode(b, net, id);
     b["nodes"] = b.pop();
@@ -346,36 +414,37 @@ void writeStandardBody(json5::builder& b, const Node& n) {
         b.push_object();
         for (const std::string& name : n.floatNames()) {
             if (n.keyframes(name).empty()) continue;
+            b[name] = writeKeys(b, n.keyframes(name));
+        }
+        b["keyframes"] = b.pop();
+    }
+
+    bool hasLayered = false;
+    for (const std::string& name : n.floatNames()) {
+        hasLayered = hasLayered || !n.animLayersOf(name).empty();
+    }
+    if (hasLayered) {
+        b.push_object();
+        for (const std::string& name : n.floatNames()) {
+            const std::vector<std::uint32_t> layers = n.animLayersOf(name);
+            if (layers.empty()) {
+                continue;
+            }
             b.push_array();
-            for (const Keyframe& k : n.keyframes(name)) {
+            for (const std::uint32_t layer : layers) {
                 b.push_object();
-                b["time"] = json5::value(k.time);
-                b["value"] = floatValue(k.value);
-                b["interp"] = b.new_string(interpName(k.interp));
-                // Only what differs from a new key, so files without bezier keys stay as they were.
-                const Keyframe plain;
-                if (k.tangent == KeyTangent::automatic) {
-                    b["tangent"] = b.new_string("auto");
-                }
-                if (k.inSlope != plain.inSlope) {
-                    b["inSlope"] = floatValue(k.inSlope);
-                }
-                if (k.inInfluence != plain.inInfluence) {
-                    b["inInfluence"] = floatValue(k.inInfluence);
-                }
-                if (k.outSlope != plain.outSlope) {
-                    b["outSlope"] = floatValue(k.outSlope);
-                }
-                if (k.outInfluence != plain.outInfluence) {
-                    b["outInfluence"] = floatValue(k.outInfluence);
+                b["layer"] = json5::value(static_cast<double>(layer));
+                if (!n.layerExpression(name, layer).empty()) {
+                    b["expression"] = b.new_string(n.layerExpression(name, layer));
+                } else {
+                    b["keys"] = writeKeys(b, n.layerKeyframes(name, layer));
                 }
                 b += b.pop();
             }
             b[name] = b.pop();
         }
-        b["keyframes"] = b.pop();
+        b["layered"] = b.pop();
     }
-
 }
 
 // A node's own fields are gathered and written as one "extra" object after save returns: the builder has one object open at a time, and the
@@ -466,6 +535,95 @@ std::string requireStringMember(const json5::value& obj, const char* key, const 
     json5::value v;
     if (!member(obj, key, v)) fail(what + " is missing");
     return requireString(v, what);
+}
+
+std::vector<Keyframe> readKeys(const json5::value& value, const std::string& where) {
+    std::vector<Keyframe> keys;
+    const json5::array_view arr(value);
+    if (!arr.is_valid()) {
+        fail(where + " must be an array");
+    }
+    for (const json5::value& kv : arr) {
+        Keyframe k;
+        k.time = requireNumberMember(kv, "time", "keyframe time");
+        k.value = static_cast<float>(requireNumberMember(kv, "value", "keyframe value"));
+        json5::value field;
+        if (member(kv, "interp", field)) {
+            k.interp = parseInterp(requireString(field, "keyframe interp"));
+        }
+        if (member(kv, "tangent", field)) {
+            k.tangent = parseTangent(requireString(field, "keyframe tangent"));
+        }
+        for (auto [name, target] : {std::pair<const char*, float*>{"inSlope", &k.inSlope}, {"inInfluence", &k.inInfluence},
+                                    {"outSlope", &k.outSlope}, {"outInfluence", &k.outInfluence}}) {
+            if (member(kv, name, field)) {
+                *target = static_cast<float>(requireNumber(field, std::string("keyframe ") + name));
+            }
+        }
+        keys.push_back(k);
+    }
+    return keys;
+}
+
+// The root graph's animation layer table: {active: id, layers: [{id, name, mode, weight, weightKeys, muted, solo, locked}]}, each field
+// left out when it has its default value.
+std::vector<AnimLayer> readAnimLayerList(const json5::value& value, const std::string& where) {
+    std::vector<AnimLayer> layers;
+    const json5::array_view entries(value);
+    if (!entries.is_valid()) {
+        fail(where + " must be an array");
+    }
+    for (const json5::value& entry : entries) {
+        AnimLayer layer;
+        const double id = requireNumberMember(entry, "id", "animation layer id");
+        if (id < 1.0 || id != std::floor(id)) {
+            fail("animation layer id " + std::to_string(id) + " is not a whole number above 0");
+        }
+        layer.id = static_cast<std::uint32_t>(id);
+        layer.name = requireStringMember(entry, "name", "animation layer name");
+        json5::value item;
+        if (member(entry, "mode", item)) {
+            const std::string mode = requireString(item, "animation layer mode");
+            const std::optional<AnimLayerMode> known = animLayerModeFromName(mode);
+            if (!known) {
+                fail("unknown animation layer mode '" + mode + "'");
+            }
+            layer.mode = *known;
+        }
+        if (member(entry, "weight", item)) {
+            layer.weight = static_cast<float>(requireNumber(item, "animation layer weight"));
+        }
+        if (member(entry, "weightKeys", item)) {
+            layer.weightKeys = readKeys(item, "animation layer weightKeys");
+        }
+        for (auto [name, target] : {std::pair<const char*, bool*>{"muted", &layer.muted}, {"solo", &layer.solo}, {"locked", &layer.locked}}) {
+            if (member(entry, name, item)) {
+                *target = requireNumber(item, std::string("animation layer ") + name) != 0.0;
+            }
+        }
+        layers.push_back(std::move(layer));
+    }
+    return layers;
+}
+
+void readAnimLayers(Network& net, const json5::value& value) {
+    json5::value field;
+    std::vector<AnimLayer> layers;
+    if (member(value, "layers", field)) {
+        layers = readAnimLayerList(field, "animLayers.layers");
+    }
+    try {
+        net.setAnimLayers(std::move(layers));
+    } catch (const std::runtime_error& e) {
+        fail(std::string("animLayers: ") + e.what());
+    }
+    if (member(value, "active", field)) {
+        const std::uint32_t active = static_cast<std::uint32_t>(requireNumber(field, "animLayers.active"));
+        if (active != 0 && net.findAnimLayer(active) == nullptr) {
+            fail("animLayers.active names a layer that is not in the table");
+        }
+        net.setActiveAnimLayer(active);
+    }
 }
 
 void loadGraphBody(Network& net, const json5::value& body);
@@ -645,28 +803,30 @@ void readStandardBody(Node& n, const json5::value& nv, bool declareSpare, std::m
         for (auto [key, value] : json5::object_view(nv["geometries"])) n.setGeometryParam(key, readGeometry(value, std::string("geometries.") + key));
         for (auto [key, value] : json5::object_view(nv["expressions"])) n.setExpression(keyOf(key), requireString(value, std::string("expressions.") + key));
         for (auto [key, value] : json5::object_view(nv["keyframes"])) {
-            std::vector<Keyframe> keys;
-            const json5::array_view arr(value);
-            if (!arr.is_valid()) fail(std::string("keyframes.") + key + " must be an array");
-            for (const json5::value& kv : arr) {
-                Keyframe k;
-                k.time = requireNumberMember(kv, "time", "keyframe time");
-                k.value = static_cast<float>(requireNumberMember(kv, "value", "keyframe value"));
-                json5::value interp;
-                if (member(kv, "interp", interp)) k.interp = parseInterp(requireString(interp, "keyframe interp"));
-                json5::value field;
-                if (member(kv, "tangent", field)) {
-                    k.tangent = parseTangent(requireString(field, "keyframe tangent"));
-                }
-                for (auto [name, target] : {std::pair<const char*, float*>{"inSlope", &k.inSlope}, {"inInfluence", &k.inInfluence},
-                                            {"outSlope", &k.outSlope}, {"outInfluence", &k.outInfluence}}) {
-                    if (member(kv, name, field)) {
-                        *target = static_cast<float>(requireNumber(field, std::string("keyframe ") + name));
-                    }
-                }
-                keys.push_back(k);
+            n.setKeyframes(keyOf(key), readKeys(value, std::string("keyframes.") + key));
+        }
+        // A parameter's animation on animation layers: {param: [{layer: id, keys: [...]} or {layer: id, expression: "..."}]}.
+        for (auto [key, value] : json5::object_view(nv["layered"])) {
+            const std::string where = std::string("layered.") + key;
+            const json5::array_view entries(value);
+            if (!entries.is_valid()) {
+                fail(where + " must be an array");
             }
-            n.setKeyframes(keyOf(key), std::move(keys));
+            for (const json5::value& entry : entries) {
+                const double layer = requireNumberMember(entry, "layer", where + " layer");
+                if (layer < 1.0 || layer != std::floor(layer)) {
+                    fail(where + " names layer " + std::to_string(layer) + ", which is not a layer id");
+                }
+                const std::uint32_t id = static_cast<std::uint32_t>(layer);
+                json5::value field;
+                if (member(entry, "expression", field)) {
+                    n.setLayerExpression(keyOf(key), id, requireString(field, where + " expression"));
+                } else if (member(entry, "keys", field)) {
+                    n.setLayerKeyframes(keyOf(key), id, readKeys(field, where + " keys"));
+                } else {
+                    fail(where + " needs keys or an expression");
+                }
+            }
         }
     }
 }
@@ -807,6 +967,9 @@ void loadGraphBody(Network& net, const json5::value& body) {
         net.setFps(requireNumber(optional, "fps"));
     } else if (net.parent() != nullptr) {
         net.setFps(net.parent()->fps());
+    }
+    if (net.parent() == nullptr && member(body, "animLayers", optional)) {
+        readAnimLayers(net, optional);
     }
 
     std::vector<std::pair<NodeId, std::vector<NodeId>>> wiring;
@@ -1140,6 +1303,13 @@ void copyFloatParameter(const Node& from, const std::string& fromName, Node& to,
     to.setParamTags(toName, from.userParamTags(fromName));
     if (!from.expression(fromName).empty()) to.setExpression(toName, from.expression(fromName));
     else if (!from.keyframes(fromName).empty()) to.setKeyframes(toName, from.keyframes(fromName));
+    for (const std::uint32_t layer : from.animLayersOf(fromName)) {
+        if (!from.layerExpression(fromName, layer).empty()) {
+            to.setLayerExpression(toName, layer, from.layerExpression(fromName, layer));
+        } else {
+            to.setLayerKeyframes(toName, layer, from.layerKeyframes(fromName, layer));
+        }
+    }
 }
 
 // A parameter that the asset renamed since `from` was built goes to its new name (a chain a -> b -> c is followed); one that still has a
@@ -1378,8 +1548,62 @@ GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous)
     if (snap.nodes.size() != net.nodeCount()) {
         snap = snapshotLevel(net, previous, false);   // the log missed a change: walk every node (still sharing what is unchanged)
     }
+    if (net.parent() == nullptr) {
+        snap.animLayers = net.sharedAnimLayers();
+    }
     return snap;
 }
+
+namespace {
+
+void collectAnimLayers(const Node& n, std::set<std::uint32_t>& used) {
+    for (const std::string& param : n.floatNames()) {
+        for (const std::uint32_t layer : n.animLayersOf(param)) {
+            used.insert(layer);
+        }
+    }
+    if (const Network* child = n.childNetwork()) {
+        for (const NodeId id : child->nodeIds()) {
+            collectAnimLayers(child->node(id), used);
+        }
+    }
+}
+
+void remapAnimLayersIn(Node& n, const std::map<std::uint32_t, std::uint32_t>& ids) {
+    n.remapAnimLayers(ids);
+    Network* child = n.childNetwork();
+    if (child == nullptr || n.isAssetInstance()) {
+        return;
+    }
+    for (const NodeId id : child->nodeIds()) {
+        remapAnimLayersIn(child->node(id), ids);
+    }
+}
+
+// The id in net's table of each of a clip's layers: the same id when it has the same name there, else the layer of that name, else a new
+// layer like it (mode, weight and weight keys; never muted, soloed or locked).
+std::map<std::uint32_t, std::uint32_t> adoptAnimLayers(Network& net, const std::vector<AnimLayer>& layers) {
+    std::map<std::uint32_t, std::uint32_t> ids;
+    for (const AnimLayer& layer : layers) {
+        const AnimLayer* same = net.findAnimLayer(layer.id);
+        if (same != nullptr && same->name == layer.name) {
+            ids[layer.id] = layer.id;
+            continue;
+        }
+        std::uint32_t id = net.animLayerId(layer.name);
+        if (id == 0) {
+            id = net.addAnimLayer(layer.name, layer.mode);
+            net.setAnimLayerWeight(id, layer.weight);
+            if (!layer.weightKeys.empty()) {
+                net.setAnimLayerWeightKeys(id, layer.weightKeys);
+            }
+        }
+        ids[layer.id] = id;
+    }
+    return ids;
+}
+
+}  // namespace
 
 NodeClip copyNode(const Network& net, NodeId id) {
     const Node& n = net.node(id);
@@ -1394,6 +1618,13 @@ NodeClip copyNode(const Network& net, NodeId id) {
     json5::builder b(doc);
     writeNode(b, net, id, false);
     clip.text = std::make_shared<const std::string>(dump(doc));
+    std::set<std::uint32_t> used;
+    collectAnimLayers(n, used);
+    for (const AnimLayer& layer : net.animLayers()) {
+        if (used.count(layer.id) != 0) {
+            clip.animLayers.push_back(layer);
+        }
+    }
     return clip;
 }
 
@@ -1414,6 +1645,9 @@ std::string clipsToText(const std::vector<NodeClip>& clips) {
             b.push_array();
             for (const std::string& name : clip.inputNames) b += b.new_string(name);
             b["inputs"] = b.pop();
+        }
+        if (!clip.animLayers.empty()) {
+            b["animLayers"] = writeAnimLayerList(b, clip.animLayers);
         }
         b["body"] = copyValue(b, body);
         b += b.pop();
@@ -1441,6 +1675,10 @@ std::vector<NodeClip> clipsFromText(const std::string& text) {
         if (member(nv, "inputs", inputs)) {
             if (!inputs.is_array()) fail("a clipped node's inputs must be an array");
             for (const json5::value& in : json5::array_view(inputs)) clip.inputNames.push_back(requireString(in, "a clip input"));
+        }
+        json5::value layers;
+        if (member(nv, "animLayers", layers)) {
+            clip.animLayers = readAnimLayerList(layers, "a clip's animLayers");
         }
         if (!member(nv, "body", body) || !body.is_object()) fail("a clipped node needs a body object");
         clip.text = std::make_shared<const std::string>(dumpValue(body));
@@ -1493,6 +1731,7 @@ const std::vector<std::string>& loadWarnings() { return lastWarnings; }
 std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips) {
     lastWarnings.clear();
     std::vector<NodeId> created;
+    const std::shared_ptr<const std::vector<AnimLayer>> layersBefore = net.sharedAnimLayers();
     try {
         std::map<std::string, size_t> indexOf;
         std::map<std::string, std::string> renames;
@@ -1505,6 +1744,9 @@ std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips)
             readNodeGraph(net.node(id), doc);
             followSpareRenames(net.node(id), spareRenames);
             renewUids(net, net.node(id));
+            if (!clips[i].animLayers.empty()) {
+                remapAnimLayersIn(net.node(id), adoptAnimLayers(net, clips[i].animLayers));
+            }
             indexOf[clips[i].name] = i;
             if (net.node(id).name() != clips[i].name) renames[clips[i].name] = net.node(id).name();
         }
@@ -1520,6 +1762,9 @@ std::vector<NodeId> pasteNodes(Network& net, const std::vector<NodeClip>& clips)
         }
     } catch (...) {
         for (NodeId id : created) net.removeNode(id);
+        if (net.sharedAnimLayers() != layersBefore) {
+            net.setAnimLayers(*layersBefore);
+        }
         throw;
     }
     return created;
@@ -1548,8 +1793,33 @@ bool sameChild(const NodeSnapshot& a, const NodeSnapshot& b) {
 
 }  // namespace
 
+namespace {
+
+bool sameAnimLayers(const std::shared_ptr<const std::vector<AnimLayer>>& a, const std::shared_ptr<const std::vector<AnimLayer>>& b) {
+    if (a == b) {
+        return true;
+    }
+    const std::vector<AnimLayer> none;
+    const std::vector<AnimLayer>& x = a ? *a : none;
+    const std::vector<AnimLayer>& y = b ? *b : none;
+    if (x.size() != y.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        if (!sameAnimLayer(x[i], y[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
 bool sameGraph(const GraphSnapshot& a, const GraphSnapshot& b) {
     if (a.display != b.display || a.fps != b.fps || a.nodes.size() != b.nodes.size()) return false;
+    if (!sameAnimLayers(a.animLayers, b.animLayers)) {
+        return false;
+    }
     const SnapshotNodes::Chunks& ca = a.nodes.chunks();
     const SnapshotNodes::Chunks& cb = b.nodes.chunks();
     if (ca.size() != cb.size()) return false;
@@ -1661,6 +1931,9 @@ RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const Gr
     }
     for (const auto& [from, input, to] : connects) net.connect(from, to, input);
 
+    if (target.animLayers && net.parent() == nullptr && !sameAnimLayers(target.animLayers, net.sharedAnimLayers())) {
+        net.setAnimLayers(*target.animLayers);
+    }
     if (net.displayNode() != target.display) net.setDisplayNode(target.display);
     if (net.fps() != target.fps) {
         net.setFps(target.fps);
