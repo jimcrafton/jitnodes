@@ -430,7 +430,7 @@ public:
     void setAnimLayers(std::vector<AnimLayer> layers);
     // Whether the layer combines at all now: not muted, and soloed when any layer is.
     bool animLayerApplies(std::uint32_t id) const;
-    // Where keys go: an editor's choice, saved with the root graph but not part of undo. 0 is the base. Setting an id not in the table throws.
+    // Where keys go: an editor's choice, saved with the root graph and kept in its undo snapshots. 0 is the base. Setting an id not in the table throws.
     std::uint32_t activeAnimLayer() const;
     void setActiveAnimLayer(std::uint32_t id);
     // How the parameter combines on an automatic layer, from its "combine:" tag (add, multiply, override); without one a choice is override

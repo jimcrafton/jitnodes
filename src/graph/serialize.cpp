@@ -1550,6 +1550,7 @@ GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous)
     }
     if (net.parent() == nullptr) {
         snap.animLayers = net.sharedAnimLayers();
+        snap.activeAnimLayer = net.activeAnimLayer();
     }
     return snap;
 }
@@ -1817,7 +1818,7 @@ bool sameAnimLayers(const std::shared_ptr<const std::vector<AnimLayer>>& a, cons
 
 bool sameGraph(const GraphSnapshot& a, const GraphSnapshot& b) {
     if (a.display != b.display || a.fps != b.fps || a.nodes.size() != b.nodes.size()) return false;
-    if (!sameAnimLayers(a.animLayers, b.animLayers)) {
+    if (!sameAnimLayers(a.animLayers, b.animLayers) || a.activeAnimLayer != b.activeAnimLayer) {
         return false;
     }
     const SnapshotNodes::Chunks& ca = a.nodes.chunks();
@@ -1933,6 +1934,9 @@ RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const Gr
 
     if (target.animLayers && net.parent() == nullptr && !sameAnimLayers(target.animLayers, net.sharedAnimLayers())) {
         net.setAnimLayers(*target.animLayers);
+    }
+    if (target.animLayers && net.parent() == nullptr && net.activeAnimLayer() != target.activeAnimLayer) {
+        net.setActiveAnimLayer(target.activeAnimLayer);
     }
     if (net.displayNode() != target.display) net.setDisplayNode(target.display);
     if (net.fps() != target.fps) {

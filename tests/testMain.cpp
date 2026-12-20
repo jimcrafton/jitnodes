@@ -12020,7 +12020,15 @@ TEST(animationLayersAreSavedUndoneCopiedAndPastedByName) {
     CHECK(net.findAnimLayer(walk)->weight == 1.0f && !net.node(xf).isAnimated("rot") && net.node(xf).isAnimated("tx"));
     history.redo();
     CHECK(net.findAnimLayer(walk)->weight == 0.25f && net.node(xf).animLayersOf("rot") == std::vector<std::uint32_t>{walk});
-    CHECK(net.activeAnimLayer() == hop);   // the active layer is the editor's choice, not an undo step
+    CHECK(net.activeAnimLayer() == hop);
+    net.setActiveAnimLayer(walk);
+    CHECK(history.commit("set the active layer"));
+    history.undo();
+    CHECK(net.activeAnimLayer() == hop);   // the active layer is kept in the snapshots
+    history.redo();
+    CHECK(net.activeAnimLayer() == walk);
+    net.setActiveAnimLayer(hop);
+    CHECK(history.commit("back to hop"));
 
     // Copy and paste: within the document the ids stay; elsewhere a layer is found by name or made.
     const std::vector<NodeClip> clips = clipsFromText(clipsToText({copyNode(net, xf)}));
@@ -12037,6 +12045,22 @@ TEST(animationLayersAreSavedUndoneCopiedAndPastedByName) {
     CHECK(other.findAnimLayer(otherWalk)->mode == AnimLayerMode::add && !other.findAnimLayer(otherWalk)->locked);
     CHECK(other.node(pasted).animLayersOf("tx") == std::vector<std::uint32_t>{otherWalk});
     CHECK(other.node(pasted).layerExpression("ty", otherHop) == "time * 3");
+}
+
+TEST(removingAnAnimationLayerRecooksTheNodesItAnimated) {
+    Network net;
+    const NodeId circle = net.addNode("circle");
+    const NodeId xf = net.addNode("transform", "mover");
+    net.connect(circle, xf);
+    const std::uint32_t walk = net.addAnimLayer("Walk", AnimLayerMode::add);
+    net.node(xf).setLayerKeyframes("tx", walk, {{0.0, 5.0f, KeyInterp::linear}});
+    net.markDirty(xf);
+    net.cook(xf);
+    CHECK(!net.node(xf).dirty() && std::fabs(net.node(xf).getFloat("tx") - 5.0f) < 1e-5f);
+    net.removeAnimLayer(walk);
+    CHECK(net.node(xf).dirty() && !net.node(xf).isAnimated("tx"));
+    net.cook(xf);
+    CHECK(std::fabs(net.node(xf).getFloat("tx")) < 1e-5f);
 }
 
 }  // namespace

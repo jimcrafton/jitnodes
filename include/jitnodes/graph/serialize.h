@@ -244,6 +244,7 @@ struct GraphSnapshot {
     std::shared_ptr<const std::vector<NodeId>> volatileNodes;
     // The root's animation layer table (shared with the network while it is unchanged); none in a subnet's snapshot.
     std::shared_ptr<const std::vector<AnimLayer>> animLayers;
+    std::uint32_t activeAnimLayer = 0;
 };
 
 // @scriptable ignore=true

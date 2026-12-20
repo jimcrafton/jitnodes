@@ -16,8 +16,8 @@ parameter's animation per layer), `serialize.cpp` (files, snapshots, copy and pa
   `setLayerExpression`, `layerKeyframes`, `layerExpression`, `clearLayerAnimation`, `animLayersOf(name)`. It lives in the parameter's
   out-of-line animation block, so a parameter without animation costs nothing. A layer without animation for a parameter does nothing to it.
   `clearAnimation` clears the base and every layer; `setKeyframes({})` and `setExpression("")` clear only the base.
-- **The active layer** (`activeAnimLayer`, 0 for the base) is where an editor puts keys. It is saved with the root graph but is not an undo
-  step.
+- **The active layer** (`activeAnimLayer`, 0 for the base) is where an editor puts keys. It is saved with the root graph and kept in its
+  undo snapshots (`GraphSnapshot::activeAnimLayer`), so an editor can make choosing it an undo step.
 
 ## Evaluation
 
@@ -65,8 +65,8 @@ dirty the nodes with animation on the layers it affects (all of them for solo an
 - **Files:** the root graph writes `animLayers: {active, layers: [{id, name, mode, weight, weightKeys, muted, solo, locked}]}`, each
   field left out at its default, and a node writes `layered: {param: [{layer, keys} or {layer, expression}]}`. Both are left out when
   empty, so a graph without animation layers is written as before. A file without `animLayers` loads an empty table.
-- **Undo:** `GraphSnapshot::animLayers` holds the root's table (shared while unchanged); `sameGraph` compares it and `restoreSnapshot`
-  puts it back. A parameter's layered animation is part of the node's state, so it is snapshotted with the node.
+- **Undo:** `GraphSnapshot::animLayers` holds the root's table (shared while unchanged) and `activeAnimLayer` the active layer;
+  `sameGraph` compares both and `restoreSnapshot` puts them back. A parameter's layered animation is part of the node's state, so it is snapshotted with the node.
 - **Copy and paste:** `NodeClip::animLayers` holds the rows of the layers the node and its contents use, and `clipsToText` writes them.
   `pasteNodes` finds each in the receiving document: the same id with the same name, else the layer of that name, else a new layer with
   its mode, weight and weight keys (not muted, soloed or locked); the pasted node's animation is moved to those ids. A failed paste puts the

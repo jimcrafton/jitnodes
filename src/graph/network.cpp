@@ -966,6 +966,7 @@ void Network::removeAnimLayer(std::uint32_t id) {
                 for (const std::string& param : n.floatNames()) {
                     n.clearLayerAnimation(param, id);
                 }
+                net.markDirty(nodeId, true);
             }
             if (Network* child = n.childNetwork()) {
                 strip(*child);
