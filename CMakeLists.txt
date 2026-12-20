@@ -70,6 +70,7 @@ add_library(jitnodes STATIC
   src/graph/strokeNodes.cpp
   src/graph/ramp.cpp
   src/graph/paramPath.cpp
+  src/graph/pathLinks.cpp
   src/graph/particleNodes.cpp
   src/graph/gasSolver.cpp
   src/graph/gasNodes.cpp

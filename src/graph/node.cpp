@@ -557,14 +557,46 @@ void Node::rewriteExpressions(const std::function<std::string(const std::string&
     }
 }
 
-void Node::rebuildReferences() {
+void Node::forEachExpression(const std::function<void(const std::string&)>& visit) const {
+    for (const std::string& param : floatNames()) {
+        const std::string& base = expression(param);
+        if (!base.empty()) {
+            visit(base);
+        }
+        for (const std::uint32_t layer : animLayersOf(param)) {
+            const std::string& text = layerExpression(param, layer);
+            if (!text.empty()) {
+                visit(text);
+            }
+        }
+    }
+}
+
+void Node::rebuildReferences(bool notify) {
     const std::set<std::string> before = std::move(referencedNodes_);
     referencedNodes_.clear();
-    const auto addSymbols = [this](const KernelSpec& spec) {
+    int depth = 0;
+    for (const Network* net = network_; net != nullptr && net->parent() != nullptr; net = net->parent()) {
+        ++depth;
+    }
+    const auto addSymbols = [this, depth](const KernelSpec& spec) {
         for (const std::string& symbol : spec.channels) {
             if (isPathSymbol(symbol)) {
-                const std::optional<ParamPath> path = parseParamPath(symbol);
-                const std::string reference = path ? pathReference(*path) : std::string();
+                WorldValue world = WorldValue::x;
+                ParamPath worldPath;
+                std::optional<ParamPath> path;
+                if (parseWorldSymbol(symbol, world, worldPath)) {
+                    path = worldPath;
+                    // A place on the page moves with every subnet around the reader too: "parent", "../parent" and so on.
+                    std::string up;
+                    for (int level = 0; level < depth; ++level) {
+                        referencedNodes_.insert(up + "parent");
+                        up += "../";
+                    }
+                } else {
+                    path = parseParamPath(symbol);
+                }
+                const std::string reference = path ? pathReference(*path, depth) : std::string();
                 if (!reference.empty()) {
                     referencedNodes_.insert(reference);
                 }
@@ -593,7 +625,7 @@ void Node::rebuildReferences() {
             referencedNodes_.insert("parent");
         }
     }
-    if (network_) network_->referencesChanged(id_, before, referencedNodes_);
+    if (network_ && notify) network_->referencesChanged(id_, before, referencedNodes_);
 }
 
 void Node::setString(const std::string& name, const std::string& value) {

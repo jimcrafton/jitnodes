@@ -214,6 +214,9 @@ public:
     // Hands each expression (the base's and every layer's) to `rewrite` and sets the result when it differs.
     // @scriptable ignore=true
     void rewriteExpressions(const std::function<std::string(const std::string&)>& rewrite);
+    // Hands each expression that is not empty to `visit`, in the order rewriteExpressions does.
+    // @scriptable ignore=true
+    void forEachExpression(const std::function<void(const std::string&)>& visit) const;
     // The names of the nodes this node's expressions read (`line1` for `line1.length`, `parent` for `parent.amount` or a ramp's
     // parent reference): what must still be found by that name for them to work.
     const std::set<std::string>& referencedNodes() const { return referencedNodes_; }
@@ -505,7 +508,8 @@ private:
 
     FloatParam& floatParam(const std::string& name);
     const FloatParam& floatParam(const std::string& name) const;
-    void rebuildReferences();
+    // `notify` false: only recomputes referencedNodes_ (a node being attached, whose network indexes it next).
+    void rebuildReferences(bool notify = true);
     void markChanged(bool structural = true);
     void touch();
 

@@ -11382,11 +11382,11 @@ struct PathRig {
 TEST(paramPathsParseAndName) {
     const std::optional<ParamPath> sibling = parseParamPath("../circle2/radius");
     CHECK(sibling && sibling->up == 1 && sibling->nodes == std::vector<std::string>{"circle2"} && sibling->param == "radius");
-    CHECK(pathReference(*sibling) == "circle2" && paramPathText(*sibling) == "../circle2/radius");
-    CHECK(pathReference(*parseParamPath("../radius")) == "parent");
-    CHECK(pathReference(*parseParamPath("../../B/xb/tx")) == "../B");
-    CHECK(pathReference(*parseParamPath("../../../tx")) == "../../parent");
-    CHECK(pathReference(*parseParamPath("radius")).empty());
+    CHECK(pathReference(*sibling, 0) == "circle2" && paramPathText(*sibling) == "../circle2/radius");
+    CHECK(pathReference(*parseParamPath("../radius"), 0) == "parent");
+    CHECK(pathReference(*parseParamPath("../../B/xb/tx"), 0) == "../B");
+    CHECK(pathReference(*parseParamPath("../../../tx"), 0) == "../../parent");
+    CHECK(pathReference(*parseParamPath("radius"), 0).empty());
     CHECK(parseParamPath("../P.x") && parseParamPath("../P.x")->param == "P.x");
     for (const char* bad : {"", "a/b", "../", "../a//b", "../a/../b", "./a", "../1a/b", "../a/b c"}) {
         CHECK(!parseParamPath(bad));
@@ -11515,6 +11515,265 @@ TEST(pathReferencesSurviveSnapshotsAndFiles) {
     CHECK_NEAR(loaded.cook(rig.a)->x()[0], 6.0f);
     subnetOf(loaded, rig.b).network().node(rig.xb).setFloat("tx", 1.0f);
     CHECK_NEAR(loaded.cook(rig.a)->x()[0], 2.0f);
+}
+
+// L (turned 90, moved 10) holds G (scaled 2, offset by 5 in x) which holds gl -> t (moved 1); K beside L holds lk -> r, the reader.
+struct WorldRig {
+    Network net;
+    NodeId l = invalidNodeId, g = invalidNodeId, gl = invalidNodeId, t = invalidNodeId, k = invalidNodeId, lk = invalidNodeId, r = invalidNodeId;
+    WorldRig() {
+        l = net.addNode("subnet0", "L");
+        k = net.addNode("subnet0", "K");
+        net.node(l).setFloat("rot", 90.0f);
+        net.node(l).setFloat("tx", 10.0f);
+        g = inL().addNode("subnet0", "G");
+        inL().setDisplayNode(g);
+        inL().node(g).setFloat("sx", 2.0f);
+        inL().node(g).setFloat("sy", 2.0f);
+        inL().node(g).setTransformOffset(Matrix2D::translation(5.0, 0.0));
+        gl = inG().addNode("line", "gl");
+        t = inG().addNode("transform", "t");
+        inG().connect(gl, t);
+        inG().setDisplayNode(t);
+        inG().node(t).setFloat("tx", 1.0f);
+        lk = inK().addNode("line", "lk");
+        r = inK().addNode("transform", "r");
+        inK().connect(lk, r);
+        inK().setDisplayNode(r);
+    }
+    Network& inL() { return subnetOf(net, l).network(); }
+    Network& inG() { return subnetOf(inL(), g).network(); }
+    Network& inK() { return subnetOf(net, k).network(); }
+    // Cooks K first: its network takes the time when it cooks.
+    float readerValue(const std::string& param) {
+        net.cook(k);
+        return inK().paramValue(r, param);
+    }
+};
+
+TEST(absolutePathsParseAndName) {
+    const std::optional<ParamPath> path = parseParamPath("/L/G/t/tx");
+    CHECK(path && path->absolute && path->up == 0 && path->nodes == (std::vector<std::string>{"L", "G", "t"}) && path->param == "tx");
+    CHECK(paramPathText(*path) == "/L/G/t/tx");
+    CHECK(pathReference(*path, 0) == "L" && pathReference(*path, 1) == "../L" && pathReference(*path, 2) == "../../L");
+    CHECK(parseParamPath("/K/time") && parseParamPath("/K/time")->param == "time");
+    for (const char* bad : {"/", "/tx", "/../K/tx", "/K/../tx", "//K/tx", "/K//tx", "/1K/tx"}) {
+        CHECK(!parseParamPath(bad));
+    }
+    const std::optional<ParamPath> node = parseNodePath("/L/G");
+    CHECK(node && node->absolute && node->nodes == (std::vector<std::string>{"L", "G"}) && node->param.empty() && paramPathText(*node) == "/L/G");
+    const std::optional<ParamPath> sibling = parseNodePath("../t");
+    CHECK(sibling && sibling->up == 1 && sibling->nodes == std::vector<std::string>{"t"} && paramPathText(*sibling) == "../t");
+    for (const char* bad : {"t", "/", "..", "../", "../t/", "/L/1x"}) {
+        CHECK(!parseNodePath(bad));
+    }
+    WorldValue value = WorldValue::x;
+    ParamPath back;
+    CHECK(worldSymbol(WorldValue::rot, *node) == "worldrot:/L/G" && parseWorldSymbol("worldrot:/L/G", value, back) && value == WorldValue::rot &&
+          back.nodes == node->nodes);
+    CHECK(!parseWorldSymbol("worldz:/L/G", value, back) && !parseWorldSymbol("../G/tx", value, back));
+    const std::string text = "worldx(\"../t\") + ch(\"/L/G/t/tx\") + worldscale ( \"/L\" )";
+    const std::vector<PathSpan> spans = pathSpansIn(text);
+    CHECK(spans.size() == 3 && spans[0].node && !spans[1].node && spans[2].node);
+    CHECK(pathOfSpan(text, spans[2]) && pathOfSpan(text, spans[2])->nodes == std::vector<std::string>{"L"});
+}
+
+TEST(absolutePathsReadFromTheRootFollowRenamesAndReportCycles) {
+    WorldRig rig;
+    Node& reader = rig.inK().node(rig.r);
+    reader.setExpression("ty", "ch(\"/L/G/t/tx\") * 3");
+    CHECK(reader.referencedNodes() == std::set<std::string>{"../L"});
+    CHECK(rig.net.node(rig.k).referencedNodes() == std::set<std::string>{"L"});
+    CHECK(rig.net.indexesConsistent() && rig.inK().indexesConsistent());
+    CHECK_NEAR(rig.readerValue("ty"), 3.0f);
+    rig.net.cook(rig.k);
+    rig.inG().node(rig.t).setFloat("tx", 2.0f);
+    CHECK(rig.net.node(rig.k).dirty());
+    CHECK_NEAR(rig.readerValue("ty"), 6.0f);
+
+    rig.inG().node(rig.t).setExpression("ty", "ch(\"/K/r/sx\")");
+    CHECK(rig.inG().node(rig.t).referencedNodes() == std::set<std::string>{"../../K"});
+    CHECK(rig.net.node(rig.l).referencedNodes().count("K") == 1);
+    rig.net.cook(rig.l);
+    reader.setFloat("sx", 4.0f);
+    CHECK(rig.net.node(rig.l).dirty());
+    CHECK_NEAR(rig.inG().paramValue(rig.t, "ty"), 4.0f);
+
+    rig.inL().renameNode(rig.g, "Gee");
+    CHECK(reader.expression("ty") == "ch(\"/L/Gee/t/tx\") * 3");
+    rig.net.renameNode(rig.k, "Kay");
+    CHECK(rig.inG().node(rig.t).expression("ty") == "ch(\"/Kay/r/sx\")");
+    rig.net.renameNode(rig.l, "Ell");
+    CHECK(reader.expression("ty") == "ch(\"/Ell/Gee/t/tx\") * 3");
+    CHECK_NEAR(rig.readerValue("ty"), 6.0f);
+
+    reader.setExpression("sx", "ch(\"/Ell/Gee/t/ty\")");
+    CHECK(throwsRuntimeError([&] { rig.readerValue("sx"); }));
+    reader.setExpression("sx", "ch(\"/Ell/nope/t/ty\")");
+    CHECK(throwsRuntimeError([&] { rig.readerValue("sx"); }));
+    CHECK(throwsRuntimeError([&] { reader.setExpression("sx", "ch(\"/tx\")"); }));
+    reader.setExpression("sx", "1");
+
+    // A node pasted one level deeper reads the same absolute path through a reference one step longer.
+    const NodeId copy = pasteNodes(rig.inL(), {copyNode(rig.net, rig.k)}).front();
+    Network& copyIn = subnetOf(rig.inL(), copy).network();
+    const NodeId copyReader = copyIn.findNode("r");
+    CHECK(copyIn.node(copyReader).expression("ty") == "ch(\"/Ell/Gee/t/tx\") * 3");
+    CHECK(copyIn.node(copyReader).referencedNodes() == std::set<std::string>{"../../Ell"});
+    CHECK(rig.net.indexesConsistent() && rig.inL().indexesConsistent() && copyIn.indexesConsistent());
+    CHECK_NEAR(copyIn.paramValue(copyReader, "ty"), 6.0f);
+
+    Network loaded;
+    loadNetwork(loaded, saveNetwork(rig.net));
+    Network& loadedK = subnetOf(loaded, rig.k).network();
+    CHECK(loadedK.node(rig.r).referencedNodes() == std::set<std::string>{"../Ell"});
+    CHECK(loaded.indexesConsistent());
+    CHECK_NEAR(loadedK.paramValue(rig.r, "ty"), 6.0f);
+
+    const GraphSnapshot before = snapshotNetwork(rig.net);
+    reader.setExpression("ty", "");
+    const GraphSnapshot after = snapshotNetwork(rig.net, &before);
+    restoreSnapshot(rig.net, before, &after);
+    CHECK(rig.inK().node(rig.r).referencedNodes() == std::set<std::string>{"../Ell"});
+    CHECK(rig.net.indexesConsistent());
+}
+
+TEST(worldFunctionsGiveWhereANodeIsOnThePage) {
+    WorldRig rig;
+    Node& reader = rig.inK().node(rig.r);
+    reader.setExpression("tx", "worldx(\"/L/G/t\")");
+    reader.setExpression("ty", "worldy(\"../../L/G/t\")");
+    reader.setExpression("rot", "worldrot(\"/L/G/t\")");
+    reader.setExpression("sx", "worldscale(\"/L/G/t\")");
+    reader.setExpression("sy", "worldy(\"/L/G\")");
+    CHECK(reader.referencedNodes() == (std::set<std::string>{"../L", "parent"}));
+    // t's origin: moved 1, scaled 2 by G and offset 5, turned 90 by L about the origin and moved 10.
+    CHECK_NEAR(rig.readerValue("tx"), 10.0f);
+    CHECK_NEAR(rig.readerValue("ty"), 7.0f);
+    CHECK_NEAR(rig.readerValue("rot"), 90.0f);
+    CHECK_NEAR(rig.readerValue("sx"), 2.0f);
+    CHECK_NEAR(rig.readerValue("sy"), 5.0f);
+    CHECK_NEAR(rig.net.worldValueAt(rig.l, WorldValue::x, 0.0), 10.0f);
+    CHECK(!rig.inK().dependsOnTime(rig.r));
+
+    // A change to any subnet around the target recooks the reader.
+    rig.net.cook(rig.k);
+    rig.net.node(rig.l).setFloat("rot", 0.0f);
+    CHECK(rig.net.node(rig.k).dirty());
+    CHECK_NEAR(rig.readerValue("tx"), 17.0f);
+    CHECK_NEAR(rig.readerValue("ty"), 0.0f);
+    rig.net.cook(rig.k);
+    rig.inL().node(rig.g).setTransformOffset(Matrix2D::translation(6.0, 0.0));
+    CHECK(rig.net.node(rig.k).dirty());
+    CHECK_NEAR(rig.readerValue("tx"), 18.0f);
+
+    // An animated parent, and an animation layer on it.
+    rig.net.node(rig.l).setExpression("tx", "time * 10");
+    CHECK(rig.inK().dependsOnTime(rig.r) && rig.net.dependsOnTime(rig.k));
+    rig.net.setTime(2.0);
+    CHECK_NEAR(rig.readerValue("tx"), 28.0f);
+    const std::uint32_t up = rig.net.addAnimLayer("Up");
+    rig.net.node(rig.l).setLayerKeyframes("ty", up, {{0.0, 0.0f, KeyInterp::linear}, {4.0, 8.0f, KeyInterp::linear}});
+    CHECK_NEAR(rig.readerValue("ty"), 4.0f);
+    rig.net.setTime(4.0);
+    CHECK_NEAR(rig.readerValue("ty"), 8.0f);
+
+    // A reader inside G depends on the subnets around itself too.
+    rig.inG().node(rig.gl).setExpression("x2", "worldx(\"../t\")");
+    CHECK(rig.inG().node(rig.gl).referencedNodes() == (std::set<std::string>{"t", "parent", "../parent"}));
+    rig.net.cook(rig.l);
+    CHECK_NEAR(rig.inG().paramValue(rig.gl, "x2"), 48.0f);
+
+    CHECK(throwsRuntimeError([&] { reader.setExpression("sy", "worldx(\"t\")"); }));
+    CHECK(throwsRuntimeError([&] { reader.setExpression("sy", "worldx(1)"); }));
+    reader.setExpression("sy", "worldx(\"/L/nope\")");
+    CHECK(throwsRuntimeError([&] { rig.readerValue("sy"); }));
+    std::vector<WrangleParam> declared;
+    CHECK(throwsRuntimeError([&] { parseWrangle("x = worldx(\"../a\");", {}, {}, &declared); }));
+}
+
+TEST(pathsBetweenNodeChainsAreAsShortAsTheyCanBe) {
+    const NodeChain reader{"L", "G", "t"};
+    const auto check = [&](const NodeChain& target, const std::string& param, bool absolute, const std::string& text) {
+        const ParamPath path = pathBetween(reader, target, param, absolute);
+        CHECK(paramPathText(path) == text);
+        CHECK(pathChain(reader, path) == target);
+    };
+    check({"L", "G", "u"}, "tx", false, "../u/tx");
+    check({"L", "G"}, "tx", false, "../tx");
+    check({"L", "H", "u"}, "tx", false, "../../H/u/tx");
+    check({"K"}, "tx", false, "../../../K/tx");
+    check(reader, "tx", false, "tx");
+    check(reader, "", false, "../t");
+    check({"L", "G"}, "", false, "../../G");
+    check({"K", "r"}, "tx", true, "/K/r/tx");
+    CHECK(!pathChain({"K"}, *parseParamPath("../../x/tx")));
+    CHECK(movedChain({"L", "G", "t"}, {{{"L", "G"}, {"G2"}}}) == (NodeChain{"G2", "t"}));
+    CHECK(movedChain({"L", "Gx"}, {{{"L", "G"}, {"G2"}}}) == (NodeChain{"L", "Gx"}));
+    WorldRig rig;
+    CHECK(nodeChain(rig.inG(), rig.t) == reader);
+    const std::pair<Network*, NodeId> found = findChain(rig.net, reader);
+    CHECK(found.first == &rig.inG() && found.second == rig.t);
+    CHECK(findChain(rig.net, {"L", "nope"}).first == nullptr && findChain(rig.net, {}).first == nullptr);
+}
+
+TEST(relinkingPathsAfterAMoveKeepsThemOnTheSameNode) {
+    WorldRig rig;
+    Node& reader = rig.inK().node(rig.r);
+    reader.setExpression("tx", "ch(\"../../L/G/t/tx\") + ch(\"/L/G/t/tx\") * 10");
+    reader.setExpression("ty", "worldy(\"../../L/G/t\")");
+    rig.inG().node(rig.gl).setFloat("x2", 3.0f);
+    rig.inG().node(rig.t).setExpression("ty", "ch(\"../gl/x2\")");
+    const float tx = rig.readerValue("tx");
+    const float ty = rig.readerValue("ty");
+    const float tty = rig.inG().paramValue(rig.t, "ty");
+
+    // t moves out of G into L: paste a copy, remove the original.
+    const std::vector<PathLink> links = allPathLinks(rig.net);
+    CHECK(links.size() == 4);
+    const NodeId moved = pasteNodes(rig.inL(), {copyNode(rig.inG(), rig.t)}).front();
+    const std::string name = rig.inL().node(moved).name();
+    rig.inG().removeNode(rig.t);
+    const Relinked relinked = relinkPaths(rig.net, links, {{{"L", "G", "t"}, {"L", name}}});
+    CHECK(relinked.lost.empty() && relinked.changed.size() == 4);
+    CHECK(reader.expression("tx") == "ch(\"../../L/" + name + "/tx\") + ch(\"/L/" + name + "/tx\") * 10");
+    CHECK(reader.expression("ty") == "worldy(\"../../L/" + name + "\")");
+    CHECK(rig.inL().node(moved).expression("ty") == "ch(\"../G/gl/x2\")");
+    CHECK(rig.net.indexesConsistent() && rig.inL().indexesConsistent());
+    CHECK_NEAR(rig.readerValue("tx"), tx);
+    CHECK_NEAR(rig.inL().paramValue(moved, "ty"), tty);
+    // Out of G, t is no longer scaled and offset by it: worldx follows the node, so what it reads changes.
+    CHECK(std::fabs(rig.readerValue("ty") - ty) > 1.0f);
+
+    // Nothing more to do: a second relink of fresh links changes nothing.
+    CHECK(relinkPaths(rig.net, allPathLinks(rig.net), {}).changed.empty());
+
+    // A target that is gone is lost, and nothing is rewritten.
+    const std::vector<PathLink> again = allPathLinks(rig.net);
+    rig.inL().removeNode(moved);
+    reader.setExpression("sx", "ch(\"../../L/G/gl/x2\")");
+    const Relinked lost = relinkPaths(rig.net, again, {{{"L", "G", "gl"}, {"L", "G", "gl"}}});
+    CHECK(lost.lost.size() == 3 && lost.changed.empty());
+    CHECK(reader.expression("tx") == "ch(\"../../L/" + name + "/tx\") + ch(\"/L/" + name + "/tx\") * 10");
+}
+
+TEST(nameReferencesBecomePathsToTheSameParameter) {
+    Network net;
+    const NodeId s = net.addNode("subnet0", "S");
+    net.node(s).setFloat("ty", 2.0f);
+    Network& inner = subnetOf(net, s).network();
+    const NodeId a = inner.addNode("transform", "a");
+    const NodeId b = inner.addNode("transform", "b");
+    inner.node(a).setFloat("tx", 3.0f);
+    inner.node(a).setFloat("ty", 5.0f);
+    inner.node(b).setExpression("tx", "a.tx * 2 + parent.ty + a.ty + 1.5");
+    const float before = inner.paramValue(b, "tx");
+    CHECK(referencesToPaths(inner, b, {"parent"}) == 1);
+    CHECK(inner.node(b).expression("tx") == "a.tx * 2 + ch(\"../ty\") + a.ty + 1.5");
+    CHECK(referencesToPaths(inner, b, {"a"}) == 2);
+    CHECK(inner.node(b).expression("tx") == "ch(\"../a/tx\") * 2 + ch(\"../ty\") + ch(\"../a/ty\") + 1.5");
+    CHECK_NEAR(inner.paramValue(b, "tx"), before);
+    CHECK(referencesToPaths(inner, b, {"a", "parent"}) == 0);
 }
 
 std::string tidyOf(const std::string& text) {

@@ -505,7 +505,7 @@ a number. It uses the same parser, operators and functions as above, with these 
 |---|---|---|
 | Form | statements `name = expr;` | one expression (`sin(time) * 2`), no assignment, no semicolon |
 | Evaluated | per point, in the kernel | once per cook, on the CPU, in the scalar interpreter |
-| Names | attributes of the geometry, `a`-`d` | the node's own parameter names, `time`, `frame`, `pi`, `node.param`, `parent.param`, `ch("path")` |
+| Names | attributes of the geometry, `a`-`d` | the node's own parameter names, `time`, `frame`, `pi`, `node.param`, `parent.param`, `ch("path")`, `worldx("path")` and the other world functions |
 | `pi` | not defined | 3.14159265 |
 | Math functions | JIT approximations | exact C library functions |
 | Comparisons | masks | a comparison as the *whole* expression gives 1 or 0; inside a larger expression the same mask rules apply |
@@ -520,9 +520,17 @@ Symbols:
 - `ch("path")`: a parameter by a relative path, as in Houdini. `..` steps up to the subnet around the current network, a
   name steps down into a node's network, the last part names the parameter: `ch("../circle2/radius")` (a sibling),
   `ch("../radius")` (the subnet's, like `parent.radius`), `ch("../../B/circle1/radius")` (inside subnet `B`, beside this
-  node's own subnet), `ch("radius")` (the node's own). Renaming a node on the way rewrites the path; copies pasted together
-  read each other. Not available in wrangle code. A path that leads nowhere is an error when the node cooks:
-  `expression path '../../C/x/tx' on xf leads to no node`.
+  node's own subnet), `ch("radius")` (the node's own). An absolute path starts with `/` and steps down from the root
+  network by names: `ch("/Layer1/G/circle1/radius")`. Renaming a node on the way rewrites either kind; copies pasted
+  together read each other through relative paths (absolute ones keep naming what they name; an editor that knows where
+  the copies came from relinks them, see `pathLinks.h`). Not available in wrangle code. A path that leads nowhere is an
+  error when the node cooks: `expression path '../../C/x/tx' on xf leads to no node`.
+- `worldx("path")`, `worldy("path")`, `worldrot("path")`, `worldscale("path")`: where a node is on the page, read only. The
+  path names a node, relative (`"../circle2"`, at least one `..`) or absolute (`"/Layer1/G"`). The node's own transform
+  counts when it is a `transform` node or a subnet with an object transform, then the object transform (values, then
+  offset) of every subnet around it out to the root, with animation layers. `worldx` / `worldy` are where its origin
+  goes, `worldrot` the sum of the rotations (degrees), `worldscale` the square root of the area scale (`sqrt(|det|)`). A
+  change to any of those transforms, or to one around the reader, recooks the reader. Not available in wrangle code.
 
 Dependencies are tracked: editing the referenced parameter recooks the referencing node, and only expressions that
 mention `time` or `frame` (directly or through references) are re-evaluated when the playhead moves. An unknown

@@ -42,6 +42,15 @@ bool isParamName(const std::string& part) {
 }  // namespace
 
 std::optional<ParamPath> parseParamPath(const std::string& text) {
+    if (!text.empty() && text.front() == '/') {
+        std::optional<ParamPath> path = parseParamPath(".." + text);
+        if (!path || path->up != 1 || path->nodes.empty()) {
+            return std::nullopt;
+        }
+        path->absolute = true;
+        path->up = 0;
+        return path;
+    }
     std::vector<std::string> parts;
     size_t start = 0;
     for (;;) {
@@ -76,26 +85,77 @@ std::optional<ParamPath> parseParamPath(const std::string& text) {
     return path;
 }
 
+std::optional<ParamPath> parseNodePath(const std::string& text) {
+    std::optional<ParamPath> path = parseParamPath(text + "/_");
+    if (!path || path->nodes.empty()) {
+        return std::nullopt;
+    }
+    path->param.clear();
+    return path;
+}
+
 std::string paramPathText(const ParamPath& path) {
-    std::string text;
+    std::string text = path.absolute ? "/" : "";
     for (int i = 0; i < path.up; ++i) {
         text += "../";
     }
-    for (const std::string& name : path.nodes) {
-        text += name + "/";
+    for (size_t i = 0; i < path.nodes.size(); ++i) {
+        text += path.nodes[i];
+        if (i + 1 < path.nodes.size() || !path.param.empty()) {
+            text += "/";
+        }
     }
     return text + path.param;
 }
 
-std::string pathReference(const ParamPath& path) {
-    if (path.up == 0) {
+namespace {
+
+constexpr const char* worldNames[] = {"worldx", "worldy", "worldrot", "worldscale"};
+
+}  // namespace
+
+const char* worldFunctionName(WorldValue value) { return worldNames[static_cast<int>(value)]; }
+
+bool worldFunction(const std::string& name, WorldValue& value) {
+    for (int i = 0; i < 4; ++i) {
+        if (name == worldNames[i]) {
+            value = static_cast<WorldValue>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string worldSymbol(WorldValue value, const ParamPath& path) { return std::string(worldFunctionName(value)) + ":" + paramPathText(path); }
+
+bool parseWorldSymbol(const std::string& symbol, WorldValue& value, ParamPath& path) {
+    const size_t colon = symbol.find(':');
+    if (colon == std::string::npos || !worldFunction(symbol.substr(0, colon), value)) {
+        return false;
+    }
+    const std::optional<ParamPath> parsed = parseNodePath(symbol.substr(colon + 1));
+    if (!parsed) {
+        return false;
+    }
+    path = *parsed;
+    return true;
+}
+
+std::string pathReference(const ParamPath& path, int depth) {
+    const int up = path.absolute ? depth + 1 : path.up;
+    if (up == 0) {
         return std::string();
     }
     std::string reference;
-    for (int i = 1; i < path.up; ++i) {
+    for (int i = 1; i < up; ++i) {
         reference += "../";
     }
     return reference + (path.nodes.empty() ? std::string("parent") : path.nodes.front());
+}
+
+std::optional<ParamPath> pathOfSpan(const std::string& expression, const PathSpan& span) {
+    const std::string text = expression.substr(span.begin, span.end - span.begin);
+    return span.node ? parseNodePath(text) : parseParamPath(text);
 }
 
 std::vector<PathSpan> pathSpansIn(const std::string& expression) {
@@ -119,9 +179,11 @@ std::vector<PathSpan> pathSpansIn(const std::string& expression) {
         while (end < expression.size() && (identifierChar(expression[end]) || expression[end] == '.')) {
             ++end;
         }
-        const bool call = expression.compare(i, end - i, "ch") == 0;
+        const std::string name = expression.substr(i, end - i);
+        WorldValue world = WorldValue::x;
+        const bool node = worldFunction(name, world);
         i = end;
-        if (!call) {
+        if (name != "ch" && !node) {
             continue;
         }
         size_t at = end;
@@ -142,7 +204,7 @@ std::vector<PathSpan> pathSpansIn(const std::string& expression) {
         if (close == std::string::npos) {
             break;
         }
-        spans.push_back({at + 1, close});
+        spans.push_back({at + 1, close, node});
         i = close + 1;
     }
     return spans;

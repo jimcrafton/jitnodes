@@ -230,6 +230,10 @@ public:
     void rewriteReferences(NodeId id, const std::map<std::string, std::string>& renames);
     // The node a parameter path leads to from node `from`: its network and id, or a null network when it leads nowhere.
     std::pair<const Network*, NodeId> pathTarget(NodeId from, const ParamPath& path) const;
+    // What worldx() and the other page-position functions give for node `id` at `time` (see WorldValue): its own transform when it is a
+    // `transform` node or has an object transform, then the object transforms (values, then offset) of the subnets around it, out to the
+    // root. Values are the shown ones (animation layers included). Throws std::runtime_error on an expression cycle.
+    float worldValueAt(NodeId id, WorldValue value, double time) const;
     // The references of this network's nodes that leave it ("../name" and the like, see pathReference), with how many nodes hold each.
     const std::map<std::string, int>& outwardReferences() const { return outward_; }
     // Marks every node that reads a parameter outside this network dirty (the owning subnet does when it cooks).
@@ -369,6 +373,8 @@ public:
     // The uids of the subnets around this network, outermost first, each followed by '/'; the start of every shape key made inside it.
     std::string keyPrefix() const;
     void setParent(Network* parent, NodeId owner);
+    // Rebuilds every node's references, inner networks first: an absolute path's reference depends on how deep its network is.
+    void refreshDepthReferences();
     // Edits inside a child network dirty the owning subnet node. The subnet turns this off while it updates its
     // own child during a cook. Returns the previous setting.
     bool setPropagateToParent(bool enabled) {
@@ -504,6 +510,8 @@ private:
     bool paramFollowsTime(NodeId id, const std::string& name, PathVisits& visiting) const;
     bool symbolFollowsTime(NodeId owner, const std::string& symbol, PathVisits& visiting) const;
     float pathValue(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const;
+    float quietWorldValue(NodeId id, WorldValue value, double time, PathVisits& visiting) const;
+    bool worldFollowsTime(NodeId id, PathVisits& visiting) const;
     struct PathStop {
         const Network* network = nullptr;
         NodeId id = invalidNodeId;   // invalidNodeId with a network: the top network itself, which no node holds

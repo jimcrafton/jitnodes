@@ -158,6 +158,22 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
   paths (`paramFollowsTime`). `renameNode` rewrites every path in the graph that steps through the node by name (it walks the graph
   only when a referrer index on the way up names the node or one of its subnets); `rewriteReferences`, which paste uses, also rewrites
   the paths of the pasted nodes and of the nodes inside them whose first name is looked up in the network pasted into.
+  *Absolute paths* (`ParamPath::absolute`, text `/A/B/node/param`) start at the root network. Their reference is the relative one that
+  climbs to the root (`pathReference(path, depth)`, depth = the subnets around the reader's network), so it depends on where the
+  reader is: `Network::setParent` rebuilds the references of a network that changes parent (`refreshDepthReferences`) and
+  `replaceNode` those of the node it puts in. `rewritePathsInto` (paste) leaves absolute paths alone; renames rewrite them.
+  *Page-position functions* (`worldx` ... `worldscale`, `WorldValue`): the parser turns `worldx("path")` into one channel,
+  `worldx:<node path>` (`worldSymbol`), which `pathValue` reads through `quietWorldValue`: the target's own transform (a `transform`
+  node or an object transform), then the object transform of each subnet around it, composed as `Matrix2D::then` (inner first).
+  Besides the path's reference, a world symbol references `parent`, `../parent` ... for every subnet around the reader, so a change to
+  any transform on the way recooks it; `worldFollowsTime` follows the same transforms for time dependence.
+  *Relinking* (`graph/pathLinks.h`): an edit that moves nodes between networks (an editor's group, ungroup or move into) keeps
+  paths on their targets by name chains, not by walking: `allPathLinks` records each path (reader chain, its index among the reader's
+  paths in `Node::forEachExpression` order, target chain worked out by `pathChain`) before the edit; after it, `relinkPaths` maps
+  both ends through the `ChainMoves` (old chain to new, a prefix moves what is under it) and rewrites only the paths that no longer
+  lead to the target's new place, as relative or absolute as they were (`pathBetween` makes the shortest relative one). A target
+  that cannot be found any more makes it change nothing and report the link as lost. `referencesToPaths` turns `name.param` /
+  `parent.param` into the equal `ch()` paths first, so name references a move would split can follow too.
 - *String parameters* hold text (`code`, `class`, `type`, `group`, ...). They are not animatable.
 - *Spare parameters* are float parameters added at run time (promoted subnet parameters). They behave like declared
   ones and are saved with the node.

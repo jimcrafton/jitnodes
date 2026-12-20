@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <iterator>
@@ -95,14 +96,29 @@ ThreadPool* Network::ownPool() const {
 }
 
 void Network::setParent(Network* parent, NodeId owner) {
+    const bool moved = parent != parent_;
     parent_ = parent;
     owner_ = owner;
+    if (moved) {
+        refreshDepthReferences();
+    }
     if (parent_ != nullptr) {
         ownCompiler_.reset();
         pool_.reset();
         if (!outward_.empty() && parent_->hasNode(owner_)) {
             parent_->node(owner_).rebuildReferences();
         }
+    }
+}
+
+void Network::refreshDepthReferences() {
+    for (auto& [id, s] : slots_) {
+        const Node& held = *s.node;
+        const Network* inner = held.childNetwork();
+        if (inner != nullptr && inner->nodeCount() > 0) {
+            s.node->childNetwork()->refreshDepthReferences();
+        }
+        s.node->rebuildReferences();
     }
 }
 
@@ -318,6 +334,7 @@ void Network::replaceNode(NodeId id, std::unique_ptr<Node> fresh, const std::vec
     s.inputs.resize(static_cast<size_t>(fresh->inputCount()), invalidNodeId);
     s.node = std::move(fresh);
     bumpTopology(id);
+    s.node->rebuildReferences(false);   // an absolute path's reference depends on how deep the node now is
     indexReferences(*s.node, true);
     fitInputs(s);
     s.node->onAttached(*this);
@@ -414,7 +431,7 @@ std::string editPaths(const std::string& expression, const std::function<bool(Pa
     std::string out = expression;
     const std::vector<PathSpan> spans = pathSpansIn(expression);
     for (auto span = spans.rbegin(); span != spans.rend(); ++span) {
-        std::optional<ParamPath> path = parseParamPath(expression.substr(span->begin, span->end - span->begin));
+        std::optional<ParamPath> path = pathOfSpan(expression, *span);
         if (path && edit(*path)) {
             out.replace(span->begin, span->end - span->begin, paramPathText(*path));
         }
@@ -428,7 +445,7 @@ void Network::rewritePathsInto(NodeId id, int depth, const std::map<std::string,
     Node& n = *slot(id).node;
     n.rewriteExpressions([&](const std::string& expression) {
         return editPaths(expression, [&](ParamPath& path) {
-            if (path.up != depth + 1 || path.nodes.empty()) {
+            if (path.absolute || path.up != depth + 1 || path.nodes.empty()) {
                 return false;
             }
             const auto it = renames.find(path.nodes.front());
@@ -472,8 +489,8 @@ void Network::rewritePathsTo(const Network& renamed, NodeId renamedId, const std
 }
 
 bool Network::walkPath(NodeId from, const ParamPath& path, std::vector<PathStop>& steps) const {
-    const Network* net = this;
-    NodeId at = from;
+    const Network* net = path.absolute ? &root() : this;
+    NodeId at = path.absolute ? invalidNodeId : from;
     for (int i = 0; i < path.up; ++i) {
         if (at == invalidNodeId) {
             return false;
@@ -1265,7 +1282,79 @@ bool Network::layerKeysFollowTime(const Node::FloatParam& p) const {
     return false;
 }
 
+float Network::worldValueAt(NodeId id, WorldValue value, double time) const {
+    PathVisits visiting;
+    return quietWorldValue(id, value, time, visiting);
+}
+
+namespace {
+
+bool hasOwnTransform(const Node& n) { return n.hasObjectTransform() || n.typeName() == "transform"; }
+
+}  // namespace
+
+float Network::quietWorldValue(NodeId id, WorldValue value, double time, PathVisits& visiting) const {
+    Matrix2D m;
+    double rot = 0.0;
+    const Network* net = this;
+    NodeId at = id;
+    bool target = true;
+    while (net != nullptr && at != invalidNodeId) {
+        const Node& n = net->node(at);
+        if (target ? hasOwnTransform(n) : n.hasObjectTransform()) {
+            TransformValues v;
+            double* const fields[] = {&v.tx, &v.ty, &v.rot, &v.sx, &v.sy, &v.skew, &v.px, &v.py};
+            const std::vector<std::string>& names = transformParamNames();
+            for (size_t i = 0; i < names.size() && i < 8; ++i) {
+                *fields[i] = n.hasFloat(names[i]) ? net->quietParamValue(at, names[i], time, visiting) : transformParamDefault(names[i]);
+            }
+            m = m.then(transformValuesMatrix(v).then(n.transformOffset()));
+            rot += v.rot;
+        }
+        target = false;
+        at = net->owner_;
+        net = net->parent_;
+    }
+    switch (value) {
+        case WorldValue::x: return static_cast<float>(m.e);
+        case WorldValue::y: return static_cast<float>(m.f);
+        case WorldValue::rot: return static_cast<float>(rot);
+        case WorldValue::scale: return static_cast<float>(std::sqrt(std::fabs(m.a * m.d - m.b * m.c)));
+    }
+    return 0.0f;
+}
+
+bool Network::worldFollowsTime(NodeId id, PathVisits& visiting) const {
+    const Network* net = this;
+    NodeId at = id;
+    bool target = true;
+    while (net != nullptr && at != invalidNodeId) {
+        const Node& n = net->node(at);
+        if (target ? hasOwnTransform(n) : n.hasObjectTransform()) {
+            for (const std::string& name : transformParamNames()) {
+                if (n.hasFloat(name) && net->paramFollowsTime(at, name, visiting)) {
+                    return true;
+                }
+            }
+        }
+        target = false;
+        at = net->owner_;
+        net = net->parent_;
+    }
+    return false;
+}
+
 float Network::pathValue(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const {
+    WorldValue world = WorldValue::x;
+    ParamPath worldPath;
+    if (parseWorldSymbol(symbol, world, worldPath)) {
+        std::vector<PathStop> steps;
+        if (!walkPath(owner, worldPath, steps)) {
+            throw std::runtime_error(std::string(worldFunctionName(world)) + "(\"" + paramPathText(worldPath) + "\") on " + node(owner).name() +
+                                     " leads to no node");
+        }
+        return steps.back().network->quietWorldValue(steps.back().id, world, time, visiting);
+    }
     const std::optional<ParamPath> path = parseParamPath(symbol);
     std::vector<PathStop> steps;
     if (!path || !walkPath(owner, *path, steps)) {
@@ -1379,6 +1468,12 @@ bool Network::symbolFollowsTime(NodeId owner, const std::string& symbol, PathVis
         return false;
     }
     if (isPathSymbol(symbol)) {
+        WorldValue world = WorldValue::x;
+        ParamPath worldPath;
+        if (parseWorldSymbol(symbol, world, worldPath)) {
+            std::vector<PathStop> worldSteps;
+            return walkPath(owner, worldPath, worldSteps) && worldSteps.back().network->worldFollowsTime(worldSteps.back().id, visiting);
+        }
         const std::optional<ParamPath> path = parseParamPath(symbol);
         std::vector<PathStop> steps;
         if (!path || !walkPath(owner, *path, steps)) {

@@ -417,6 +417,10 @@ private:
         if (name == "ch" && declared_ == nullptr && accept("(")) {
             return channelPath();
         }
+        WorldValue world = WorldValue::x;
+        if (declared_ == nullptr && worldFunction(name, world) && accept("(")) {
+            return worldPath(world);
+        }
         if (accept("(")) return call(name);
         for (size_t i = 0; i < paramNames_.size(); ++i)
             if (paramNames_[i] == name) return spec_.graph.param(static_cast<int>(i));
@@ -449,15 +453,31 @@ private:
         expect(')');
         const std::optional<ParamPath> path = parseParamPath(text);
         if (!path) {
-            fail("'" + text + "' is not a parameter path; write ../node/param, ../param or param");
+            fail("'" + text + "' is not a parameter path; write ../node/param, ../param, param or /layer/node/param");
         }
         static const char* const reserved[] = {"time", "frame", "pi"};
         for (const char* r : reserved) {
-            if (path->up == 0 && path->param == r) {
+            if (!path->absolute && path->up == 0 && path->param == r) {
                 fail("'" + text + "' is not a parameter; read " + r + " by its name");
             }
         }
         const int channel = spec_.channelIndex(paramPathText(*path));
+        return spec_.graph.load(channel);
+    }
+
+    // The rest of `worldx("path")` and the other page-position functions: a node path, read through a symbol worldSymbol makes.
+    int worldPath(WorldValue world) {
+        const std::string fn = worldFunctionName(world);
+        if (!atStringLiteral()) {
+            fail(fn + "() takes a node path in quotes, such as " + fn + "(\"../circle2\") or " + fn + "(\"/Layer1/circle2\")");
+        }
+        const std::string text = stringLiteral();
+        expect(')');
+        const std::optional<ParamPath> path = parseNodePath(text);
+        if (!path) {
+            fail("'" + text + "' is not a node path; write ../node or /layer/node");
+        }
+        const int channel = spec_.channelIndex(worldSymbol(world, *path));
         return spec_.graph.load(channel);
     }
 
