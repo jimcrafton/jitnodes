@@ -68,7 +68,14 @@ size_t workersFor(size_t threads) {
 
 }  // namespace
 
-Network::Network(size_t threads) : threads_(threads) {
+namespace {
+std::uint64_t nextTimeEpoch() {
+    static std::atomic<std::uint64_t> counter{1};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
+}
+
+Network::Network(size_t threads) : threads_(threads), timeEpoch_(nextTimeEpoch()) {
     static std::once_flag once;
     std::call_once(once, registerBuiltinNodes);
 }
@@ -641,8 +648,7 @@ void Network::noteEdited(NodeId id) {
 
 void Network::invalidateTimeCache() {
     timeAffectedValid_ = false;
-    for (auto& entry : slots_)
-        if (Network* child = entry.second.node->childNetwork()) child->invalidateTimeCache();
+    root().timeEpoch_ = nextTimeEpoch();
 }
 
 void Network::markDownstream(NodeId id, std::unordered_set<NodeId>& seen) {
@@ -788,7 +794,9 @@ bool Network::indexesConsistent() const {
 bool Network::setTime(double t) {
     if (t == time_) return false;
     time_ = t;
-    if (!timeAffectedValid_) {
+    const std::uint64_t epoch = root().timeEpoch_;
+    if (!timeAffectedValid_ || timeEpochSeen_ != epoch) {
+        timeEpochSeen_ = epoch;
         timeAffected_.clear();
         for (const auto& entry : slots_) {
             const Node& n = *entry.second.node;

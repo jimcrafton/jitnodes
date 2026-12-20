@@ -470,6 +470,11 @@ private:
     std::deque<NodeId> anchors_;
     mutable std::vector<NodeId> timeAffected_;
     mutable bool timeAffectedValid_ = false;
+    // invalidateTimeCache bumps the root's timeEpoch_ instead of walking every network below: a network whose timeEpochSeen_ is behind
+    // rebuilds timeAffected_ at its next setTime. That drops more caches than the walk did (all of them), never fewer. Epochs come from
+    // one process-wide counter, so a subnet moved into another tree never matches its new root by chance.
+    std::uint64_t timeEpoch_;   // only the root's is used
+    mutable std::uint64_t timeEpochSeen_ = 0;
     // Reverse indexes, kept in step with every change of wiring and of expression references: consumers_ holds one entry per wired
     // input (so a node wired twice into one consumer appears twice), referrers_ the nodes whose expressions mention a node name.
     // Lazy (LazyContainer): most subnets leave all but names_ empty, and an empty standard map allocates.

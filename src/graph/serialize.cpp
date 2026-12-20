@@ -953,9 +953,11 @@ std::string saveNetwork(const Network& net, bool includeTime, bool compact) {
     return dump(doc, compact);
 }
 
-void loadNetworkValue(Network& net, const json5::value& graph) {
-    Network scratch(1);
-    loadFromValue(scratch, graph);  // validates everything before touching net
+void loadNetworkValue(Network& net, const json5::value& graph, bool checkFirst) {
+    if (checkFirst) {
+        Network scratch(1);
+        loadFromValue(scratch, graph);  // validates everything before touching net
+    }
     loadFromValue(net, graph);
 }
 

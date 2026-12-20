@@ -18,9 +18,11 @@ namespace jitnodes {
 // The value holds numbers whole: write the document with tidyJson5 (core/tidyJson.h), which keeps 9 significant digits as saveNetwork
 // does. A parameter at its node type's default and an empty section are left out: the reader starts from the defaults.
 // loadNetworkValue replaces the contents of `net` from a value read from a document; it throws std::runtime_error exactly as loadNetwork
-// does, and leaves `net` untouched on failure.
+// does, and leaves `net` untouched on failure. That costs a second build of the graph (into a scratch network first): with `checkFirst`
+// false the graph is built once, straight into `net`, which a failure leaves part loaded. For a caller that has already loaded the same
+// value once (into its own scratch network), or whose `net` is a scratch network itself.
 json5::value saveNetworkValue(json5::builder& b, const Network& net, bool includeTime = true);
-void loadNetworkValue(Network& net, const json5::value& graph);
+void loadNetworkValue(Network& net, const json5::value& graph, bool checkFirst = true);
 
 // The promoted parameters of an asset definition: its "params" array, or for an older file the names and defaults of "promote".
 std::vector<AssetParam> readAssetParams(const json5::value& def);

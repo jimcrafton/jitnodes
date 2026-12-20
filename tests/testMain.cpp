@@ -16,6 +16,7 @@
 
 #include "jitnodes/jitnodes.h"
 #include "jitnodes/core/tidyJson.h"
+#include "jitnodes/graph/serializeValue.h"
 
 #include <json5/json5_builder.hpp>
 #include <json5/json5_input.hpp>
@@ -3183,6 +3184,38 @@ TEST(subnetsFollowTimeAndNest) {
     CHECK_NEAR(net.cook(outer)->x()[0], 7.0f);
     net.node(outer).setFloat("a", 10.0f);
     CHECK_NEAR(net.cook(outer)->x()[0], 21.0f);
+
+    // The nested lists of what setTime recooks were built above; animating the outer spare afterwards must reach the innermost one.
+    net.setTime(1.0);
+    net.node(outer).setExpression("a", "time");
+    net.setTime(2.0);
+    CHECK_NEAR(net.cook(outer)->x()[0], 5.0f);
+    net.setTime(4.0);
+    CHECK_NEAR(net.cook(outer)->x()[0], 9.0f);
+}
+
+TEST(aValueLoadBuiltOnceMatchesTheCheckedOne) {
+    Network net;
+    NodeId line = net.addNode("line", "src");
+    NodeId sub = net.addNode("subnet", "sub");
+    net.connect(line, sub);
+    net.setDisplayNode(sub);
+    Network& inner = subnetOf(net, sub).network();
+    NodeId in = inner.addNode("subnetInput", "in");
+    NodeId xf = inner.addNode("transform", "xf");
+    inner.connect(in, xf);
+    inner.setDisplayNode(xf);
+    inner.node(xf).setFloat("tx", 2.0f);
+
+    json5::document doc;
+    json5::builder b(doc);
+    const json5::value graph = saveNetworkValue(b, net);
+    Network checked;
+    loadNetworkValue(checked, graph);
+    Network once;
+    loadNetworkValue(once, graph, false);
+    CHECK(saveNetwork(once) == saveNetwork(checked) && saveNetwork(once) == saveNetwork(net));
+    CHECK_NEAR(once.cookDisplay()->x()[0], net.cookDisplay()->x()[0]);
 }
 
 TEST(subnetsSupportSeveralInputsAndReportErrors) {
