@@ -2841,6 +2841,133 @@ TEST(vectorMathEdgeCases) {
     }
 }
 
+namespace {
+
+// A parameter expression's value, as a node evaluates it (the scalar path), with nothing to read but pi.
+float expressionValue(const std::string& text) {
+    return evaluateScalar(parseWrangle("__result = " + text + ";", {}),
+                          [](const std::string& name) { return name == "pi" ? 3.14159265358979f : 0.0f; });
+}
+
+bool expressionNear(const std::string& text, float expected, float tolerance = 1e-5f) {
+    const float value = expressionValue(text);
+    if (!(std::fabs(value - expected) <= tolerance)) {
+        std::printf("    %s = %.9g, expected %.9g\n", text.c_str(), static_cast<double>(value), static_cast<double>(expected));
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST(trigonometryFunctionsCoverEveryQuadrant) {
+    const float pi = 3.14159265358979f;
+    CHECK(expressionNear("tan(pi / 4)", 1.0f));
+    CHECK(expressionNear("tan(-pi / 4)", -1.0f));
+    CHECK(expressionNear("atan(1)", pi / 4));
+    CHECK(expressionNear("atan(-1)", -pi / 4));
+    CHECK(expressionNear("asin(1)", pi / 2));
+    CHECK(expressionNear("asin(-0.5)", -pi / 6));
+    CHECK(expressionNear("acos(1)", 0.0f));
+    CHECK(expressionNear("acos(-1)", pi));
+    CHECK(expressionNear("acos(0.5)", pi / 3));
+    CHECK(std::isnan(expressionValue("asin(2)")) && std::isnan(expressionValue("acos(-1.5)")));
+    // atan2(y, x) in all four quadrants, on the axes and at the origin, as C's atan2.
+    const float cases[][2] = {{1, 1}, {1, -1}, {-1, -1}, {-1, 1}, {0, 1}, {0, -1}, {1, 0}, {-1, 0}, {2, -0.5f}, {-3, 0.25f}};
+    for (const auto& c : cases) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "atan2(%g, %g)", static_cast<double>(c[0]), static_cast<double>(c[1]));
+        CHECK(expressionNear(text, std::atan2(c[0], c[1])));
+    }
+    CHECK(expressionNear("atan2(0, 0)", 0.0f));
+    CHECK(expressionNear("degrees(atan2(1, 1))", 45.0f, 1e-4f));
+    CHECK(expressionNear("radians(180)", pi));
+    CHECK(expressionNear("degrees(pi / 2)", 90.0f, 1e-4f));
+}
+
+TEST(remainderAndFractionFunctions) {
+    CHECK(expressionNear("fmod(370, 360)", 10.0f));
+    CHECK(expressionNear("fmod(-370, 360)", -10.0f));   // the sign of the first argument, as C's fmod
+    CHECK(expressionNear("fmod(7.5, -2)", 1.5f));
+    CHECK(expressionNear("370 % 360", 10.0f));
+    CHECK(expressionNear("1 + 7 % 4 * 2", 7.0f));       // % binds as * and /
+    CHECK(std::isnan(expressionValue("fmod(3, 0)")));
+    CHECK(expressionNear("fract(2.25)", 0.25f));
+    CHECK(expressionNear("fract(-0.25)", 0.75f));
+    CHECK(expressionNear("fract(3)", 0.0f));
+}
+
+TEST(smoothstepAndFitAtAndBeyondTheirEdges) {
+    CHECK(expressionNear("smoothstep(0, 1, -1)", 0.0f));
+    CHECK(expressionNear("smoothstep(0, 1, 0)", 0.0f));
+    CHECK(expressionNear("smoothstep(0, 1, 0.5)", 0.5f));
+    CHECK(expressionNear("smoothstep(0, 1, 0.25)", 0.15625f));
+    CHECK(expressionNear("smoothstep(0, 1, 1)", 1.0f));
+    CHECK(expressionNear("smoothstep(0, 1, 2)", 1.0f));
+    CHECK(expressionNear("smoothstep(1, 0, 0.25)", 0.84375f));   // reversed edges fall
+    CHECK(expressionNear("smoothstep(2, 2, 1.9)", 0.0f));        // equal edges: a step
+    CHECK(expressionNear("smoothstep(2, 2, 2)", 1.0f));
+
+    CHECK(expressionNear("fit(5, 0, 10, 100, 200)", 150.0f, 1e-3f));
+    CHECK(expressionNear("fit(-5, 0, 10, 100, 200)", 100.0f, 1e-3f));   // clamped to the old range
+    CHECK(expressionNear("fit(15, 0, 10, 100, 200)", 200.0f, 1e-3f));
+    CHECK(expressionNear("fit(2.5, 10, 0, 0, 1)", 0.75f));             // omin > omax: maps the other way, still clamped
+    CHECK(expressionNear("fit(20, 10, 0, 0, 1)", 0.0f));
+    CHECK(expressionNear("fit(-20, 10, 0, 0, 1)", 1.0f));
+    CHECK(expressionNear("fit(5, 0, 10, 1, -1)", 0.0f));               // a falling new range
+    CHECK(expressionNear("fit(3, 4, 4, 0, 1)", 0.0f));                 // an empty old range: a step
+    CHECK(expressionNear("fit(4, 4, 4, 0, 1)", 1.0f));
+}
+
+TEST(hsvAndHslGiveSrgbChannelsAndWrapTheHue) {
+    const auto rgb = [](const char* fn, float h, float s, float v, float r, float g, float b) {
+        bool ok = true;
+        const float expected[3] = {r, g, b};
+        for (int channel = 0; channel < 3; ++channel) {
+            char text[96];
+            std::snprintf(text, sizeof(text), "%s(%g, %g, %g, %d)", fn, static_cast<double>(h), static_cast<double>(s), static_cast<double>(v), channel);
+            ok = expressionNear(text, expected[channel]) && ok;
+        }
+        return ok;
+    };
+    CHECK(rgb("hsv", 0.0f, 1.0f, 1.0f, 1, 0, 0));
+    CHECK(rgb("hsv", 1.0f / 3, 1.0f, 1.0f, 0, 1, 0));
+    CHECK(rgb("hsv", 2.0f / 3, 1.0f, 1.0f, 0, 0, 1));
+    CHECK(rgb("hsv", 1.0f / 6, 1.0f, 1.0f, 1, 1, 0));
+    CHECK(rgb("hsv", 0.5f, 0.5f, 0.8f, 0.4f, 0.8f, 0.8f));
+    CHECK(rgb("hsv", 0.25f, 0.0f, 0.6f, 0.6f, 0.6f, 0.6f));      // no saturation: grey
+    CHECK(rgb("hsv", 1.25f, 1.0f, 1.0f, 0.5f, 1, 0));             // the hue wraps: 1.25 is 0.25
+    CHECK(rgb("hsv", -0.75f, 1.0f, 1.0f, 0.5f, 1, 0));            // and so is -0.75
+    CHECK(rgb("hsv", 0.0f, 2.0f, 1.5f, 1, 0, 0));                 // saturation and value held to 0..1
+    CHECK(rgb("hsl", 0.0f, 1.0f, 0.5f, 1, 0, 0));
+    CHECK(rgb("hsl", 1.0f / 3, 1.0f, 0.5f, 0, 1, 0));
+    CHECK(rgb("hsl", 2.0f / 3, 1.0f, 0.25f, 0, 0, 0.5f));
+    CHECK(rgb("hsl", 0.5f, 0.5f, 0.75f, 0.625f, 0.875f, 0.875f));
+    CHECK(rgb("hsl", 0.0f, 1.0f, 1.0f, 1, 1, 1));                 // full lightness is white
+    CHECK(rgb("hsl", 2.0f, 1.0f, 0.5f, 1, 0, 0));                 // 2 wraps to 0
+    CHECK(expressionNear("hsv(0, 1, 1, 7)", 0.0f));               // a channel past 2 reads blue
+    CHECK(expressionNear("hsv(0, 1, 1, -3)", 1.0f));              // one below 0 reads red
+}
+
+TEST(theNewFunctionsCheckTheirArgumentsAndAreReservedNames) {
+    CHECK(throwsRuntimeError([] { parseWrangle("__result = atan2(1);", {}); }));
+    CHECK(throwsRuntimeError([] { parseWrangle("__result = fit(1, 2, 3, 4);", {}); }));
+    CHECK(throwsRuntimeError([] { parseWrangle("__result = hsv(1, 2, 3);", {}); }));
+    std::vector<WrangleParam> declared;
+    CHECK(throwsRuntimeError([&] { parseWrangle("| fit = ramp() |\nx = 1;", {}, {}, &declared); }));
+}
+
+TEST(theNewFunctionsMatchTheInterpreterOnEveryInstructionSet) {
+    KernelCompiler probe;
+    for (Isa isa : probe.supportedIsas()) {
+        expectIsaMatchesInterpreter(isa, "w = atan(x); z = atan2(y - 2.5, x); q = atan(x * 1000);", {}, {}, 2e-6f, 1e-6f, 1601);
+        expectIsaMatchesInterpreter(isa, "w = asin(y * 0.2 - 0.5); z = acos(0.9 - y * 0.35); q = tan(x * 0.01);", {}, {}, 1e-5f, 1e-5f, 1601);
+        expectIsaMatchesInterpreter(isa, "w = fmod(x, 3); z = x % -2.5; q = fract(x * 0.3); r = degrees(radians(x));", {}, {}, 1e-4f, 1e-5f, 1601);
+        expectIsaMatchesInterpreter(isa, "w = smoothstep(-10, 10, x); z = fit(x, 20, -20, 0, 1); q = hsv(x * 0.01, y * 0.2, 0.9, id);", {}, {}, 1e-5f, 1e-5f, 1601);
+        expectIsaMatchesInterpreter(isa, "w = hsl(x * 0.013, 0.7, y * 0.2, 1); z = hsl(-x, 1, 0.5, 2);", {}, {}, 1e-5f, 1e-5f, 1601);
+    }
+}
+
 TEST(networkResultsDoNotDependOnInstructionSet) {
     auto build = [](Network& net, Isa isa) {
         net.compiler().setIsa(isa);

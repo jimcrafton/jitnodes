@@ -156,7 +156,9 @@ private:
 
     // The rest of `name = ramp("...")`.
     void rampDeclaration(WrangleParam& param) {
-        static const char* const functions[] = {"min", "max", "abs", "sqrt", "sin", "cos", "exp", "log", "floor", "ceil", "pow", "clamp", "lerp"};
+        static const char* const functions[] = {"min",   "max",   "abs",  "sqrt", "sin",     "cos",     "exp",       "log",  "floor",
+                                                "ceil",  "pow",   "clamp", "lerp", "tan",     "asin",    "acos",      "atan", "atan2",
+                                                "radians", "degrees", "fmod", "fract", "smoothstep", "fit", "hsv", "hsl"};
         for (const char* function : functions) {
             if (param.name == function) {
                 fail("cannot declare ramp '" + param.name + "', a function has that name");
@@ -373,9 +375,15 @@ private:
     int multiplicative() {
         int l = unaryExpr();
         for (;;) {
-            if (accept("*")) l = spec_.graph.binary(Op::mul, l, unaryExpr());
-            else if (accept("/")) l = spec_.graph.binary(Op::div, l, unaryExpr());
-            else return l;
+            if (accept("*")) {
+                l = spec_.graph.binary(Op::mul, l, unaryExpr());
+            } else if (accept("/")) {
+                l = spec_.graph.binary(Op::div, l, unaryExpr());
+            } else if (accept("%")) {
+                l = fmodOf(l, unaryExpr());
+            } else {
+                return l;
+            }
         }
     }
 
@@ -485,7 +493,148 @@ private:
             need(3);
             return g.binary(Op::add, args[0], g.binary(Op::mul, g.binary(Op::sub, args[1], args[0]), args[2]));
         }
+        if (fn == "tan") {
+            need(1);
+            return g.binary(Op::div, g.unary(Op::sin, args[0]), g.unary(Op::cos, args[0]));
+        }
+        if (fn == "atan") {
+            need(1);
+            return g.unary(Op::atan, args[0]);
+        }
+        if (fn == "atan2") {
+            need(2);
+            return atan2Of(args[0], args[1]);
+        }
+        if (fn == "asin" || fn == "acos") {
+            need(1);
+            const int x = args[0];
+            const int other = g.unary(Op::sqrt, g.binary(Op::sub, g.constant(1.0f), g.binary(Op::mul, x, x)));
+            return fn == "asin" ? atan2Of(x, other) : atan2Of(other, x);
+        }
+        if (fn == "radians") {
+            need(1);
+            return g.binary(Op::mul, args[0], g.constant(kPi / 180.0f));
+        }
+        if (fn == "degrees") {
+            need(1);
+            return g.binary(Op::mul, args[0], g.constant(180.0f / kPi));
+        }
+        if (fn == "fmod") {
+            need(2);
+            return fmodOf(args[0], args[1]);
+        }
+        if (fn == "fract") {
+            need(1);
+            return fractOf(args[0]);
+        }
+        if (fn == "smoothstep") {
+            need(3);
+            return smoothstepOf(args[0], args[1], args[2]);
+        }
+        if (fn == "fit") {
+            need(5);
+            return fitOf(args[0], args[1], args[2], args[3], args[4]);
+        }
+        if (fn == "hsv" || fn == "hsl") {
+            need(4);
+            return fn == "hsv" ? hsvOf(args[0], args[1], args[2], args[3]) : hslOf(args[0], args[1], args[2], args[3]);
+        }
         fail("unknown function '" + fn + "'");
+    }
+
+    static constexpr float kPi = 3.14159265358979323846f;
+
+    int clamp01(int v) {
+        ExprGraph& g = spec_.graph;
+        return g.binary(Op::min, g.binary(Op::max, v, g.constant(0.0f)), g.constant(1.0f));
+    }
+
+    int fractOf(int x) {
+        ExprGraph& g = spec_.graph;
+        return g.binary(Op::sub, x, g.unary(Op::floor, x));
+    }
+
+    // C's fmod: the remainder has the sign of a (a - b * trunc(a / b)).
+    int fmodOf(int a, int b) {
+        ExprGraph& g = spec_.graph;
+        const int ratio = g.binary(Op::div, a, b);
+        const int truncated = g.select(g.binary(Op::ge, ratio, g.constant(0.0f)), g.unary(Op::floor, ratio), g.unary(Op::ceil, ratio));
+        return g.binary(Op::sub, a, g.binary(Op::mul, b, truncated));
+    }
+
+    // atan(y / x) moved into the right quadrant; 0 at the origin (as C's atan2(0, 0)).
+    int atan2Of(int y, int x) {
+        ExprGraph& g = spec_.graph;
+        const int zero = g.constant(0.0f);
+        const int pi = g.constant(kPi);
+        const int q = g.unary(Op::atan, g.binary(Op::div, y, x));
+        const int left = g.select(g.binary(Op::ge, y, zero), g.binary(Op::add, q, pi), g.binary(Op::sub, q, pi));
+        const int turned = g.select(g.binary(Op::lt, x, zero), left, q);
+        const int origin = g.binary(Op::logicalAnd, g.binary(Op::eq, x, zero), g.binary(Op::eq, y, zero));
+        return g.select(origin, zero, turned);
+    }
+
+    // GLSL's smoothstep; equal edges give a step (0 below the edge, 1 at or above it).
+    int smoothstepOf(int e0, int e1, int x) {
+        ExprGraph& g = spec_.graph;
+        const int t = clamp01(g.binary(Op::div, g.binary(Op::sub, x, e0), g.binary(Op::sub, e1, e0)));
+        const int curve = g.binary(Op::mul, g.binary(Op::mul, t, t), g.binary(Op::sub, g.constant(3.0f), g.binary(Op::mul, g.constant(2.0f), t)));
+        const int step = g.select(g.binary(Op::lt, x, e0), g.constant(0.0f), g.constant(1.0f));
+        return g.select(g.binary(Op::eq, e0, e1), step, curve);
+    }
+
+    // Houdini's fit: x is clamped to the old range (whichever way round it is given), then mapped onto the new one. An empty old range
+    // gives a step (nmin below it, nmax at or above it).
+    int fitOf(int x, int omin, int omax, int nmin, int nmax) {
+        ExprGraph& g = spec_.graph;
+        const int low = g.binary(Op::min, omin, omax);
+        const int high = g.binary(Op::max, omin, omax);
+        const int held = g.binary(Op::min, g.binary(Op::max, x, low), high);
+        const int t = g.binary(Op::div, g.binary(Op::sub, held, omin), g.binary(Op::sub, omax, omin));
+        const int mapped = g.binary(Op::add, nmin, g.binary(Op::mul, g.binary(Op::sub, nmax, nmin), t));
+        const int step = g.select(g.binary(Op::lt, x, omin), nmin, nmax);
+        return g.select(g.binary(Op::eq, omin, omax), step, mapped);
+    }
+
+    // The channel argument rounded and held to 0 (r), 1 (g) or 2 (b), picking one of three constants.
+    int byChannel(int channel, float r, float gr, float b) {
+        ExprGraph& g = spec_.graph;
+        const int c = g.unary(Op::floor, g.binary(Op::add, channel, g.constant(0.5f)));
+        return g.select(g.binary(Op::le, c, g.constant(0.0f)), g.constant(r),
+                        g.select(g.binary(Op::le, c, g.constant(1.0f)), g.constant(gr), g.constant(b)));
+    }
+
+    // k mod m for k >= 0 and m > 0, as floor division does it.
+    int wrap(int k, float m) {
+        ExprGraph& g = spec_.graph;
+        const int size = g.constant(m);
+        return g.binary(Op::sub, k, g.binary(Op::mul, size, g.unary(Op::floor, g.binary(Op::div, k, size))));
+    }
+
+    // One sRGB channel (0..1) of a colour given as hue (0..1, wrapping), saturation and value (held to 0..1):
+    // v - v s max(0, min(k, 4 - k, 1)) with k = (n + 6h) mod 6, n = 5, 3, 1 for r, g, b.
+    int hsvOf(int h, int s, int v, int channel) {
+        ExprGraph& g = spec_.graph;
+        const int sat = clamp01(s);
+        const int val = clamp01(v);
+        const int k = wrap(g.binary(Op::add, byChannel(channel, 5.0f, 3.0f, 1.0f), g.binary(Op::mul, fractOf(h), g.constant(6.0f))), 6.0f);
+        const int ramp = g.binary(Op::max, g.constant(0.0f),
+                                  g.binary(Op::min, g.binary(Op::min, k, g.binary(Op::sub, g.constant(4.0f), k)), g.constant(1.0f)));
+        return clamp01(g.binary(Op::sub, val, g.binary(Op::mul, g.binary(Op::mul, val, sat), ramp)));
+    }
+
+    // The same from hue, saturation and lightness: l - a max(-1, min(k - 3, 9 - k, 1)) with k = (n + 12h) mod 12, a = s min(l, 1 - l),
+    // n = 0, 8, 4 for r, g, b.
+    int hslOf(int h, int s, int l, int channel) {
+        ExprGraph& g = spec_.graph;
+        const int sat = clamp01(s);
+        const int light = clamp01(l);
+        const int k = wrap(g.binary(Op::add, byChannel(channel, 0.0f, 8.0f, 4.0f), g.binary(Op::mul, fractOf(h), g.constant(12.0f))), 12.0f);
+        const int a = g.binary(Op::mul, sat, g.binary(Op::min, light, g.binary(Op::sub, g.constant(1.0f), light)));
+        const int ramp = g.binary(Op::max, g.constant(-1.0f),
+                                  g.binary(Op::min, g.binary(Op::min, g.binary(Op::sub, k, g.constant(3.0f)), g.binary(Op::sub, g.constant(9.0f), k)),
+                                           g.constant(1.0f)));
+        return clamp01(g.binary(Op::sub, light, g.binary(Op::mul, a, ramp)));
     }
 
     // Recursive descent: a program nested thousands of levels deep would overflow the stack.

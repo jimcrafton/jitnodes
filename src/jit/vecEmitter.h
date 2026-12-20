@@ -72,6 +72,7 @@ private:
     Vec expv(const Vec& x);
     Vec logv(const Vec& x);
     Vec sincos(const Vec& x, bool cosine);
+    Vec atanv(const Vec& x);
 
     asmjit::x86::Compiler& cc_;
     Isa isa_;

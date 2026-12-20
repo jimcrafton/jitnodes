@@ -128,7 +128,7 @@ From lowest to highest precedence:
 | 3 | `&&` | left | same |
 | 4 | `==` `!=` `<` `>` `<=` `>=` | **none** | no chaining: `1 < x < 3` is a syntax error; write `x > 1 && x < 3` |
 | 5 | `+` `-` | left | |
-| 6 | `*` `/` | left | `x / 0` is `inf` (and `0 / 0` is NaN); there is **no `%` operator** |
+| 6 | `*` `/` `%` | left | `x / 0` is `inf` (and `0 / 0` is NaN); `a % b` is `fmod(a, b)` (the sign of `a`; `-7 % 3` is -1) |
 | 7 | unary `-` `!` | right | bind tighter than `*`, so `-x * 2` is `(-x) * 2`; `!x > 1` is `(!x) > 1` |
 | 8 (highest) | `( )` and calls | | |
 
@@ -152,13 +152,25 @@ All functions take and return floats and are evaluated per point. Arity is check
 | `exp(a)` | e^a | about 1e-5 relative error; the argument saturates at about ±88.37, so the result is finite (about 2.4e38 at most) |
 | `log(a)` | natural logarithm | about 1e-5 error; `log(0)` is `-inf`, `log` of a negative is NaN |
 | `pow(a, b)` | `a^b` | computed as `exp(b * log(a))`, so only meaningful for `a > 0`. **Negative bases give garbage, and so does `pow(0, 0)`** (about 2.4e38); use `a * a` or `abs` where that matters. `pow(2, x)`, `pow(x, 0.5)` and `pow(x, 3)` for positive `x` are fine |
+| `tan(a)` | tangent, radians | `sin(a) / cos(a)`; very large near odd multiples of pi/2 |
+| `atan(a)` | arctangent, -pi/2..pi/2 | polynomial approximation in the JIT: about 2e-7 error |
+| `atan2(y, x)` | the angle of the point (x, y), -pi..pi | as C's `atan2`: `atan2(1, -1)` is 3pi/4, `atan2(-1, -1)` is -3pi/4, `atan2(0, 0)` is 0 |
+| `asin(a)`, `acos(a)` | arcsine (-pi/2..pi/2), arccosine (0..pi) | through `atan2` and `sqrt(1 - a*a)`; NaN outside -1..1 |
+| `radians(d)`, `degrees(r)` | degrees to radians, and back | `radians(180)` is pi |
+| `fmod(a, b)` | remainder of `a / b` | the sign of `a`, as C's `fmod`: `fmod(-370, 360)` is -10; `fmod(a, 0)` is NaN. Also written `a % b`. For a remainder that is always positive use `x - floor(x / m) * m` |
+| `fract(a)` | `a - floor(a)` | always 0..1: `fract(-0.25)` is 0.75 |
+| `smoothstep(e0, e1, x)` | the smooth curve from 0 at `e0` to 1 at `e1` | `t = clamp((x - e0) / (e1 - e0), 0, 1)`, `t * t * (3 - 2t)`; 0 before `e0` and 1 after `e1`; reversed edges fall; equal edges are a step (1 from `e0` on) |
+| `fit(x, omin, omax, nmin, nmax)` | `x` mapped from `omin..omax` onto `nmin..nmax` | as Houdini's `fit`: `x` is clamped to the old range first, whichever way round it is given, so `fit(2.5, 10, 0, 0, 1)` is 0.75 and `fit(20, 10, 0, 0, 1)` is 0; an empty old range (`omin == omax`) gives `nmin` below it and `nmax` from it on |
+| `hsv(h, s, v, channel)` | one channel of the colour hue `h`, saturation `s`, value `v` | sRGB 0..1; `h` is 0..1 and wraps (1.25 is 0.25, -0.75 too); `s`, `v` and the result are held to 0..1; `channel` 0 red, 1 green, 2 blue (rounded; below 0 reads red, above 2 blue). `Cd.x = hsv(h, 1, 1, 0); Cd.y = hsv(h, 1, 1, 1); Cd.z = hsv(h, 1, 1, 2);` |
+| `hsl(h, s, l, channel)` | the same from hue, saturation and lightness | `hsl(h, 1, 0.5, c)` is the pure hue, lightness 1 is white |
 
-Not available (use the [idioms](#idioms-functions-the-language-does-not-have)): `tan`, `asin`/`acos`/`atan`/`atan2`,
-`round`, `trunc`, `fract`, `mod`/`%`, `sign`, `step`, `smoothstep`, `fit`, `saturate`, `length`, `dot`, `distance`,
-`rand`, `noise`, `sinh`/`cosh`/`tanh`, vector functions.
+Not available (use the [idioms](#idioms-functions-the-language-does-not-have)): `round`, `trunc`, `sign`, `step`,
+`saturate`, `length`, `dot`, `distance`, `rand`, `noise`, `sinh`/`cosh`/`tanh`, vector functions.
 
-The JIT and the scalar interpreter give the same results except for the last digits of `sin`, `cos`, `exp`, `log`
-and `pow` (the interpreter uses the C library). Results do not depend on the instruction set.
+The JIT and the scalar interpreter give the same results except for the last digits of `sin`, `cos`, `exp`, `log`,
+`pow`, `atan` and what is built on them (`tan`, `atan2`, `asin`, `acos`), since the interpreter uses the C library.
+Results do not depend on the instruction set. Wrangles and parameter expressions share one parser, so every function
+here works in both; Python scripts reach them through expressions (`set_expression`).
 
 ## Booleans and masks
 
@@ -351,21 +363,16 @@ All of these were run against the compiler; `x` is the point's `x`.
 
 | You want | Write | Check |
 |---|---|---|
-| fractional part | `f = x - floor(x);` | `x = 1.25` gives 0.25 |
-| modulo `x mod m` | `r = x - floor(x / m) * m;` | `x mod 3` over 0..6 gives 0 1 2 0 1 2 0 |
+| modulo `x mod m`, never negative | `r = x - floor(x / m) * m;` | `x mod 3` over -2..2 gives 1 2 0 1 2 (`%` would give -2 -1 0 1 2) |
 | round to nearest | `r = floor(x + 0.5);` | 0.6 gives 1, 2.4 gives 2 |
 | sign (-1, 0, 1) | `s = (x > 0 ? 1 : 0) - (x < 0 ? 1 : 0);` | |
 | saturate | `s = clamp(x, 0, 1);` | |
 | `step(edge, x)` | `s = x >= a ? 1 : 0;` | |
-| `smoothstep(e0, e1, x)` | `t = clamp((x - a) / (b - a), 0, 1); s = t * t * (3 - 2 * t);` | the smoothstep curve between `a` and `b` |
-| remap / fit | `y = lerp(a, b, clamp((x - c) / (d - c), 0, 1));` | maps `c..d` onto `a..b` |
-| triangle / ping-pong wave | `t = x - floor(x / 2) * 2; y = abs(t - 1);` | period 2, values 1 0.5 0 0.5 1 ... |
-| tangent | `t = sin(x) / cos(x);` | |
+| triangle / ping-pong wave | `y = abs(fract(x / 2) * 2 - 1);` | period 2, values 1 0.5 0 0.5 1 ... |
 | sigmoid | `y = 1 / (1 + exp(0 - x));` | 0.5 at 0 |
 | distance from origin | `r = sqrt(x * x + y * y);` | |
 | integer power | `y = x * x * x;` | cheaper and exact; avoids `pow` |
 | cheap pseudo-random | `r = sin(x * 12.9898 + 78.233) * 43758.5453; r = r - floor(r);` | values in 0..1 that look random; the large multiplier amplifies the approximation error of `sin` so values differ in the last digits between the JIT and the interpreter |
-| angle without `atan` | keep the angle as an attribute (`ang = x * 6.2832 / n`) and derive `cos(ang)`, `sin(ang)` | |
 | `value != 0` as number | `v = !!x ? 1 : 0;` or simply `x != 0 ? 1 : 0` | |
 
 ## Examples
@@ -523,8 +530,9 @@ symbol, a reference to a missing node and a cycle (`a` uses `b`, `b` uses `a`) a
 `unknown symbol 'foo' in expression on wr`, `expression references unknown node 'nope'`,
 `parameter expression cycle at wr.a`.
 
-Examples: `sin(time * 2 * pi) * 0.5 + 0.5` (a 1 Hz pulse), `frame % 24` is **not** valid (no `%`; use
-`frame - floor(frame / 24) * 24`), `clamp(time, 0, 1) > 0.5 ? 10 : 20`, `line1.length * 2`, `parent.amount * 2`.
+Examples: `sin(time * 2 * pi) * 0.5 + 0.5` (a 1 Hz pulse), `frame % 24` (counts 0..23 and starts again),
+`fit(time, 1, 3, 0, 360)` (a turn between 1 s and 3 s, held before and after), `hsv(time * 0.1, 1, 1, 0)` (the red
+of a hue cycling every 10 s), `clamp(time, 0, 1) > 0.5 ? 10 : 20`, `line1.length * 2`, `parent.amount * 2`.
 A number or empty text removes the expression; an expression and a keyframe curve exclude each other.
 
 ## Performance
@@ -626,12 +634,13 @@ comparison  := additive [ ( '==' | '!=' | '<' | '>' | '<=' | '>=' ) additive ]
              | string ( '==' | '!=' ) additive
 string      := '"' { any character but '"' and newline, or '\"' or '\\' } '"'
 additive    := term { ( '+' | '-' ) term }
-term        := unary { ( '*' | '/' ) unary }
+term        := unary { ( '*' | '/' | '%' ) unary }
 unary       := '-' unary | '!' unary | primary
 primary     := number | identifier | identifier '(' [ expression { ',' expression } ] ')' | '(' expression ')'
 identifier  := ( letter | '_' ) { letter | digit | '_' | '.' letter }
 number      := decimal float: digits [ '.' digits ] [ ( 'e' | 'E' ) [ '+' | '-' ] digits ]   (may start with '.')
 function    := min | max | abs | sqrt | clamp | lerp | floor | ceil | sin | cos | exp | log | pow
+             | tan | asin | acos | atan | atan2 | radians | degrees | fmod | fract | smoothstep | fit | hsv | hsl
 ```
 
 The source of truth is `src/jit/exprParser.cpp` (about 240 lines), and the semantics of every operation are defined by

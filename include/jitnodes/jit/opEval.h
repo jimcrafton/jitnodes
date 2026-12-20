@@ -43,6 +43,7 @@ inline float evalOp(Op op, float a, float b, float c) {
         case Op::pow: return std::pow(a, b);
         case Op::floor: return std::floor(a);
         case Op::ceil: return std::ceil(a);
+        case Op::atan: return std::atan(a);
         default: return 0.0f;
     }
 }

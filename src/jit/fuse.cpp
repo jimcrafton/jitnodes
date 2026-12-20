@@ -34,7 +34,8 @@ std::vector<int> copyGraph(ExprGraph& dst, const KernelSpec& src, const std::vec
             case Op::exp:
             case Op::log:
             case Op::floor:
-            case Op::ceil: map[i] = dst.unary(n.op, m(n.a)); break;
+            case Op::ceil:
+            case Op::atan: map[i] = dst.unary(n.op, m(n.a)); break;
             default: map[i] = dst.binary(n.op, m(n.a), m(n.b)); break;
         }
     }

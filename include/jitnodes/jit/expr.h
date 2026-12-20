@@ -43,6 +43,7 @@ enum class Op : uint8_t {
     ceil,
     index,  // element position within the run, as a float (exact below 2^24)
     gather,  // params[index + int(a)], per element; the graph must keep `a` a whole number inside the table (never NaN)
+    atan,    // radians; the JIT uses cephes' single-precision polynomial
 };
 
 struct ExprNode {

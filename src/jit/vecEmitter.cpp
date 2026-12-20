@@ -279,6 +279,25 @@ x86::Vec VecEmitter::sincos(const Vec& xIn, bool cosine) {
     return vxor(blend(useCos, yc, ys), signXor);
 }
 
+// cephes atanf: |x| above tan(3pi/8) reads as pi/2 - atan(1/|x|), above tan(pi/8) as pi/4 + atan((|x|-1)/(|x|+1)); the sign comes back last.
+x86::Vec VecEmitter::atanv(const Vec& xIn) {
+    Vec signBit = vand(xIn, konstBits(0x80000000u));
+    Vec x = vand(xIn, konstBits(0x7fffffffu));
+    Vec big = cmp(Pred::gt, x, konst(2.414213562373095f));
+    Vec middle = vandn(big, cmp(Pred::gt, x, konst(0.4142135623730950f)));
+    Vec inverse = bin(Inst::kIdDivps, Inst::kIdVdivps, konst(-1.0f), x);
+    Vec shifted = bin(Inst::kIdDivps, Inst::kIdVdivps, sub(x, konst(1.0f)), add(x, konst(1.0f)));
+    Vec reduced = blend(big, inverse, blend(middle, shifted, x));
+    Vec base = blend(big, konst(1.5707963267948966f), blend(middle, konst(0.7853981633974483f), zero()));
+    Vec z = mul(reduced, reduced);
+    Vec y = konst(8.05374449538e-2f);
+    y = add(mul(y, z), konst(-1.38776856032e-1f));
+    y = add(mul(y, z), konst(1.99777106478e-1f));
+    y = add(mul(y, z), konst(-3.33329491539e-1f));
+    y = add(add(mul(mul(y, z), reduced), reduced), base);
+    return vxor(y, signBit);
+}
+
 x86::Vec VecEmitter::laneIndices() {
     const size_t slot = pool_.size();
     for (size_t i = 0; i < lanes(); ++i) pool_.push_back(static_cast<float>(i));
@@ -347,6 +366,7 @@ x86::Vec VecEmitter::op(Op o,const Vec& a, const Vec& b, const Vec& c) {
         case Op::log: return logv(a);
         case Op::sin: return sincos(a, false);
         case Op::cos: return sincos(a, true);
+        case Op::atan: return atanv(a);
         case Op::pow: return expv(mul(b, logv(a)));
         default: throw std::logic_error("VecEmitter: unexpected op");
     }
