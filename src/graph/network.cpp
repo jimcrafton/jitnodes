@@ -553,10 +553,17 @@ void Network::renameNode(NodeId id, const std::string& newName) {
         root().rewritePathsTo(*this, id, newName);
     }
     for (auto& entry : slots_) rewriteSymbols(entry.first, renames);
-    forgetName(target.name_);
+    const std::string oldName = target.name_;
+    forgetName(oldName);
     target.name_ = newName;
     target.touch();
     names_[newName] = id;
+    if (const auto readers = referrers_.find(oldName); readers != referrers_.end()) {
+        const std::vector<NodeId> ids(readers->second.begin(), readers->second.end());
+        for (NodeId reader : ids) {
+            slot(reader).node->readNodeRenamed(oldName, newName);
+        }
+    }
     markAllDirty();
 }
 
@@ -1213,6 +1220,11 @@ float Network::paramValueAt(NodeId id, const std::string& name, double t) {
     time_ = now;
     paramValue(id, name);
     return value;
+}
+
+float Network::paramValueQuiet(NodeId id, const std::string& name) const {
+    PathVisits visiting;
+    return quietParamValue(id, name, time_, visiting);
 }
 
 void Network::evaluateParams(Node& n) {

@@ -174,6 +174,10 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
   lead to the target's new place, as relative or absolute as they were (`pathBetween` makes the shortest relative one). A target
   that cannot be found any more makes it change nothing and report the link as lost. `referencesToPaths` turns `name.param` /
   `parent.param` into the equal `ch()` paths first, so name references a move would split can follow too.
+- *Nodes read by name while cooking*: a node type whose `cook()` reads another node's parameters itself (with
+  `Network::paramValueQuiet`, which writes nothing) names them in `readNodes()`. They join `referencedNodes()`, so an edit, a key, the
+  time or a rename of such a node dirties the reader as it does through an expression. It calls `readNodesChanged()` when the names
+  change, and `readNodeRenamed()` tells it the new name.
 - *String parameters* hold text (`code`, `class`, `type`, `group`, ...). They are not animatable.
 - *Spare parameters* are float parameters added at run time (promoted subnet parameters). They behave like declared
   ones and are saved with the node.

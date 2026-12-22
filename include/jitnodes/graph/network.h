@@ -402,6 +402,9 @@ public:
     // parameters it reached are resolved at the current time again before it returns. A `parent.` reference reads the parent network at
     // the parent's own time.
     float paramValueAt(NodeId id, const std::string& name, double t);
+    // The same at the current time, changing nothing at all, not even the values the nodes hold resolved: safe beside another reader.
+    // @scriptable ignore=true
+    float paramValueQuiet(NodeId id, const std::string& name) const;
     bool dependsOnTime(NodeId id) const;
 
     // Animation layers (docs/animLayers.md). The table, bottom first, belongs to the root network: a subnet's calls reach the root's. A

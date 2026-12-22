@@ -1628,6 +1628,66 @@ TEST(referencedNodesNameWhatExpressionsRead) {
     (void)line;
 }
 
+namespace {
+
+// Reads `x2` of the node it names while cooking, with neither a wire nor an expression.
+class ReadsByName : public Node {
+public:
+    ReadsByName() : Node("readsByName", 0) {}
+
+    GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>&) override {
+        value = owner()->paramValueQuiet(owner()->findNode(target), "x2");
+        return std::make_shared<const Geometry>();
+    }
+    void read(const std::string& name) {
+        target = name;
+        readNodesChanged();
+    }
+
+    std::string target;
+    float value = 0.0f;
+
+protected:
+    void readNodes(std::set<std::string>& names) const override {
+        if (!target.empty()) names.insert(target);
+    }
+    void readNodeRenamed(const std::string& from, const std::string& to) override {
+        if (target == from) read(to);
+    }
+};
+
+}
+
+TEST(aNodeThatReadsAnotherByNameFollowsItsEditsKeysAndRenames) {
+    Network net;
+    const NodeId line = net.addNode("line", "line1");
+    const NodeId id = net.addNode("null", "reader");
+    net.replaceNode(id, std::make_unique<ReadsByName>());
+    auto& reader = static_cast<ReadsByName&>(net.node(id));
+    reader.read("line1");
+    CHECK(reader.referencedNodes().count("line1") == 1);
+    net.node(line).setFloat("x2", 7.0f);
+    net.cook(id);
+    CHECK(reader.value == 7.0f);
+    net.node(line).setFloat("x2", 9.0f);
+    net.cook(id);
+    CHECK(reader.value == 9.0f);
+
+    net.renameNode(line, "edge");
+    CHECK(reader.target == "edge" && reader.referencedNodes().count("edge") == 1 && reader.referencedNodes().count("line1") == 0);
+    net.node(line).setExpression("x2", "time * 10");
+    net.setTime(2.0);
+    CHECK(net.paramValueQuiet(line, "x2") == 20.0f);
+    net.cook(id);
+    CHECK(reader.value == 20.0f);
+    net.setTime(3.0);
+    net.cook(id);
+    CHECK(reader.value == 30.0f);
+
+    reader.read("");
+    CHECK(reader.referencedNodes().empty());
+}
+
 TEST(transformValuesDecomposeBackToThemselves) {
     TransformValues v;
     v.tx = 12.0;

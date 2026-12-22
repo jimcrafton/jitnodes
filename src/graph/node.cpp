@@ -625,6 +625,11 @@ void Node::rebuildReferences(bool notify) {
             referencedNodes_.insert("parent");
         }
     }
+    std::set<std::string> read;
+    readNodes(read);
+    for (const std::string& name : read) {
+        referencedNodes_.insert(name);
+    }
     if (network_ && notify) network_->referencesChanged(id_, before, referencedNodes_);
 }
 

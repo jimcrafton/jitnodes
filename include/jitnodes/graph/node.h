@@ -218,7 +218,7 @@ public:
     // @scriptable ignore=true
     void forEachExpression(const std::function<void(const std::string&)>& visit) const;
     // The names of the nodes this node's expressions read (`line1` for `line1.length`, `parent` for `parent.amount` or a ramp's
-    // parent reference): what must still be found by that name for them to work.
+    // parent reference) and those its cook reads itself (readNodes): what must still be found by that name for them to work.
     const std::set<std::string>& referencedNodes() const { return referencedNodes_; }
 
     void setString(const std::string& name, const std::string& value);
@@ -421,6 +421,13 @@ protected:
     // Called by setString after a string parameter changed value, before the node is marked dirty. A node type whose text defines
     // parameters (the wrangle's declared ones) adds and removes spare floats here. Must not throw.
     virtual void stringChanged(const std::string& name) { (void)name; }
+    // Adds the names of the nodes of this node's network whose parameters cook() reads itself, neither wired in nor named by an expression:
+    // an edit, a key or the time then reaches this node through them as through an expression (they are part of referencedNodes()).
+    virtual void readNodes(std::set<std::string>& names) const { (void)names; }
+    // A node readNodes() named has been renamed: a node type that keeps the name replaces it and calls readNodesChanged().
+    virtual void readNodeRenamed(const std::string& from, const std::string& to) { (void)from; (void)to; }
+    // Call it when readNodes() would answer something else than before.
+    void readNodesChanged() { rebuildReferences(); }
     void declareGeometry(const std::string& name);
     const Network* owner() const { return network_; }
     // For container nodes that hand a value to the graph inside them (the loop counter, read there as `parent.name`): sets a declared
