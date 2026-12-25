@@ -86,7 +86,7 @@ py::object* coreHistoryClass = nullptr;
 enum class Level { network, node, other };
 
 // Network methods that return node ids, and the ones that return many.
-const std::set<std::string> singleNodeResults = {"add_node", "add_node_with_id", "find_node", "input_of", "display_node"};
+const std::set<std::string> singleNodeResults = {"add_node", "add_node_with_id", "find_node", "input_of", "display_node", "image_display_node"};
 const std::set<std::string> listNodeResults = {"node_ids", "consumers_of", "execution_order"};
 const std::set<std::string> setNodeResults = {"dependents_of"};
 

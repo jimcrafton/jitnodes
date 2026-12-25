@@ -234,6 +234,7 @@ private:
 struct GraphSnapshot {
     SnapshotNodes nodes;
     NodeId display = invalidNodeId;
+    NodeId imageDisplay = invalidNodeId;
     double fps = 24.0;
     // What the network looked like when this was taken, so the next snapshot can start from it and redo only the touched nodes.
     std::uint64_t topology = 0;

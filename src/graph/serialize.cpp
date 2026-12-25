@@ -264,6 +264,9 @@ void writeGraphFields(json5::builder& b, const Network& net, bool includeTime) {
     }
     if (includeTime) b["time"] = json5::value(net.time());
     b["display"] = json5::value(static_cast<double>(net.displayNode()));
+    if (net.imageDisplayNode() != invalidNodeId) {
+        b["imageDisplay"] = json5::value(static_cast<double>(net.imageDisplayNode()));
+    }
     if (net.parent() == nullptr && !net.animLayers().empty()) {
         writeAnimLayers(b, net);
     }
@@ -1006,6 +1009,13 @@ void loadGraphBody(Network& net, const json5::value& body) {
             net.setDisplayNode(display);
         }
     }
+    if (member(body, "imageDisplay", optional)) {
+        const NodeId display = static_cast<NodeId>(requireNumber(optional, "imageDisplay"));
+        if (!net.hasNode(display) || net.node(display).outputType() != PortType::image) {
+            fail("imageDisplay refers to a missing node or one without an image");
+        }
+        net.setImageDisplayNode(display);
+    }
     if (member(body, "time", optional)) net.setTime(requireNumber(optional, "time"));
 }
 
@@ -1483,6 +1493,7 @@ GraphSnapshot snapshotLevel(const Network& net, const GraphSnapshot* previous, b
         redo.erase(std::unique(redo.begin(), redo.end()), redo.end());
     }
     snap.display = net.displayNode();
+    snap.imageDisplay = net.imageDisplayNode();
     snap.fps = net.fps();
     snap.topology = net.topologyRevision();
     snap.touchMark = net.touchRevision();
@@ -1830,7 +1841,7 @@ bool sameAnimLayers(const std::shared_ptr<const std::vector<AnimLayer>>& a, cons
 }  // namespace
 
 bool sameGraph(const GraphSnapshot& a, const GraphSnapshot& b) {
-    if (a.display != b.display || a.fps != b.fps || a.nodes.size() != b.nodes.size()) return false;
+    if (a.display != b.display || a.imageDisplay != b.imageDisplay || a.fps != b.fps || a.nodes.size() != b.nodes.size()) return false;
     if (!sameAnimLayers(a.animLayers, b.animLayers) || a.activeAnimLayer != b.activeAnimLayer) {
         return false;
     }
@@ -1952,6 +1963,9 @@ RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const Gr
         net.setActiveAnimLayer(target.activeAnimLayer);
     }
     if (net.displayNode() != target.display) net.setDisplayNode(target.display);
+    if (net.imageDisplayNode() != target.imageDisplay) {
+        net.setImageDisplayNode(target.imageDisplay);
+    }
     if (net.fps() != target.fps) {
         net.setFps(target.fps);
         for (NodeId id : net.nodeIds()) net.markDirty(id);

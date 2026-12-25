@@ -156,6 +156,16 @@ void Network::setDisplayNode(NodeId id) {
     notifyOwner();
 }
 
+void Network::setImageDisplayNode(NodeId id) {
+    if (id != invalidNodeId && node(id).outputType() != PortType::image) {
+        throw std::runtime_error(node(id).name() + " does not output an image, so it cannot be the image display node");
+    }
+    imageDisplayNode_ = id;
+    if (parent_ != nullptr && !root().cooking_) {
+        parent_->noteTouched(owner_, Node::freshRevision());
+    }
+}
+
 bool Network::touchedSince(std::uint64_t watermark, std::vector<NodeId>& out) const {
     if (watermark < touchedFloor_) return false;
     for (auto it = touchLog_.rbegin(); it != touchLog_.rend() && it->first > watermark; ++it) out.push_back(it->second);
@@ -235,6 +245,7 @@ void Network::clear() {
         activeAnimLayer_ = 0;
     }
     displayNode_ = invalidNodeId;
+    imageDisplayNode_ = invalidNodeId;
     evaluating_.clear();
     if (hadOutward && parent_ != nullptr && parent_->hasNode(owner_)) {
         parent_->node(owner_).rebuildReferences();
@@ -297,6 +308,9 @@ void Network::removeNode(NodeId id) {
     bumpTopology(id);
     timeAffectedValid_ = false;
     if (displayNode_ == id) displayNode_ = invalidNodeId;
+    if (imageDisplayNode_ == id) {
+        imageDisplayNode_ = invalidNodeId;
+    }
 }
 
 void Network::replaceNode(NodeId id, std::unique_ptr<Node> fresh, const std::vector<NodeId>* inputs) {
@@ -709,10 +723,11 @@ void Network::countOutward(const std::set<std::string>& references, int delta) {
         int& count = outward_[reference];
         const bool before = count > 0;
         count += delta;
-        if (count <= 0) {
-            outward_.erase(reference);
+        const bool after = count > 0;
+        if (!after) {
+            outward_.erase(reference);   // `count` goes with it
         }
-        changed = changed || before != (count > 0);
+        changed = changed || before != after;
     }
     if (outward_.empty()) {
         outward_.clear();

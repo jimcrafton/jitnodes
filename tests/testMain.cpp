@@ -10817,7 +10817,26 @@ public:
     Value cookValue(CookContext&, const std::vector<Value>& inputs) override { return inputs[0]; }
 };
 
+// Multiplies the colour; 1 changes nothing.
+class ImageGainNode : public ImageNode {
+public:
+    ImageGainNode() : ImageNode("testImageGain") { declareFloat("gain", 1.0f); }
+
+protected:
+    bool changesPicture() const override { return getFloat("gain") != 1.0f; }
+    void cookImage(FloatImage& picture, const ImageCook& cook) const override {
+        const float gain = getFloat("gain");
+        const size_t values = static_cast<size_t>(picture.width) * 4u;
+        forEachRow(picture, cook.pool, [&](int, float* row) {
+            for (size_t i = 0; i < values; ++i) {
+                row[i] *= i % 4u == 3u ? 1.0f : gain;
+            }
+        });
+    }
+};
+
 void registerImageTestNodes() {
+    NodeRegistry::instance().registerType("testImageGain", [] { return std::make_unique<ImageGainNode>(); });
     static const bool registered = (NodeRegistry::instance().registerType("testProbeRenderer", [] { return std::make_unique<ProbeRenderer>(); }),
                                     NodeRegistry::instance().registerType("testImageSink", [] { return std::make_unique<ImageSinkNode>(); }), true);
     (void)registered;
@@ -12540,6 +12559,150 @@ TEST(duplicatingAnAnimationLayerCopiesItsRowAndEveryParametersAnimationOnIt) {
     net.cook(xf);
     CHECK(std::fabs(net.node(xf).getFloat("tx") - 4.0f) < 1e-5f);   // both layers add half of 4
     CHECK(net.animLayers()[net.animLayers().size() - 1].id == top && net.findAnimLayer(net.duplicateAnimLayer(walk))->name == "Walk copy 2");
+}
+
+// ---- image nodes and the image display node ----
+
+struct ImageChainRig {
+    Network net;
+    NodeId probe = invalidNodeId, first = invalidNodeId, second = invalidNodeId;
+    explicit ImageChainRig(size_t threads = 1) : net(threads) {
+        registerImageTestNodes();
+        probe = net.addNode("testProbeRenderer", "probe");
+        first = net.addNode("testImageGain", "first");
+        second = net.addNode("testImageGain", "second");
+        net.connect(pointSource(net, 200), probe);
+        net.connect(probe, first);
+        net.connect(first, second);
+        static_cast<RendererNode&>(net.node(probe)).setView(testWindow());
+    }
+};
+
+TEST(imageNodeWorksInLinearFloatAndKeepsValuesAboveOne) {
+    ImageChainRig rig;
+    rig.net.node(rig.first).setFloat("gain", 8.0f);
+    rig.net.node(rig.second).setFloat("gain", 0.5f);
+    const float light = FloatImage::srgbToLinear(200.0f / 255.0f);
+    FloatImage pixels;
+    CHECK(rig.net.cookImage(rig.first)->readFloatPixels(pixels));
+    CHECK(pixels.linear);
+    CHECK_NEAR(pixels.rgba[2], light * 8.0f);
+    CHECK(pixels.rgba[2] > 1.0f);
+    CHECK_NEAR(pixels.rgba[3], 1.0f);
+    CHECK(rig.net.cookImage(rig.second)->readFloatPixels(pixels));
+    CHECK_NEAR(pixels.rgba[2], light * 4.0f);   // nothing was clamped in between
+    CHECK(rig.net.cookImage(rig.second)->drawnAt() == rig.net.cookImage(rig.probe)->drawnAt());
+}
+
+TEST(imageNodeWithNothingToDoHandsItsInputOn) {
+    ImageChainRig rig;
+    const ImageHandle drawn = rig.net.cookImage(rig.probe);
+    CHECK(rig.net.cookImage(rig.second) == drawn);
+    rig.net.node(rig.first).setFloat("gain", 2.0f);
+    CHECK(rig.net.cookImage(rig.second) != drawn);
+    rig.net.node(rig.first).setBypassed(true);
+    CHECK(rig.net.cookImage(rig.second) == drawn);
+    CHECK(static_cast<ImageNode&>(rig.net.node(rig.first)).apply(drawn, ImageCook()) == drawn);
+}
+
+TEST(imageNodeApplyMatchesTheCookAndLeavesItAlone) {
+    ImageChainRig rig(4);
+    rig.net.node(rig.first).setFloat("gain", 3.0f);
+    const ImageHandle cooked = rig.net.cookImage(rig.first);
+    const size_t cooks = rig.net.node(rig.first).cookCount();
+    const ImageHandle alone = static_cast<ImageNode&>(rig.net.node(rig.first)).apply(rig.net.cookImage(rig.probe), ImageCook());
+    FloatImage a, b;
+    CHECK(cooked->readFloatPixels(a) && alone->readFloatPixels(b));
+    CHECK(a.rgba == b.rgba);
+    CHECK(rig.net.node(rig.first).cookCount() == cooks && rig.net.cookImage(rig.first) == cooked);
+}
+
+TEST(floatImageConvertsTheSameWithAndWithoutAPool) {
+    Image pixels;
+    pixels.width = 37;
+    pixels.height = 23;
+    for (int i = 0; i < 37 * 23; ++i) {
+        const uint32_t alpha = static_cast<uint32_t>(i % 256);
+        pixels.pixels.push_back((alpha << 24) | ((alpha / 2u) << 16) | (alpha << 8) | (alpha / 3u));
+    }
+    ThreadPool pool(3);
+    const FloatImage encoded = FloatImage::fromArgb8(pixels);
+    FloatImage linear = encoded;
+    linear.convert(true, &pool);
+    CHECK(linear.linear && linear.rgba == encoded.asLinear().rgba);
+    CHECK(linear.toArgb8(&pool).pixels == pixels.pixels);
+    CHECK(linear.toArgb8().pixels == pixels.pixels);
+}
+
+TEST(floatImageDithersOnlyBetweenLevels) {
+    ThreadPool pool(3);
+    FloatImage picture;
+    picture.width = 64;
+    picture.height = 64;
+    const auto fill = [&](float value, float alpha) {
+        picture.rgba.clear();
+        for (int i = 0; i < 64 * 64; ++i) {
+            picture.rgba.insert(picture.rgba.end(), {value, value, value, alpha});
+        }
+    };
+    fill(100.0f / 255.0f, 1.0f);
+    CHECK(picture.toArgb8Dithered(&pool).pixels == picture.toArgb8().pixels);   // a whole level stays
+    fill(100.25f / 255.0f, 1.0f);
+    const Image between = picture.toArgb8Dithered(&pool);
+    CHECK(between.pixels == picture.toArgb8Dithered().pixels);
+    double sum = 0.0;
+    for (const uint32_t pixel : between.pixels) {
+        const uint32_t level = pixel & 255u;
+        CHECK((level == 100u || level == 101u) && (pixel >> 24) == 255u);
+        sum += level;
+    }
+    CHECK(std::fabs(sum / between.pixels.size() - 100.25) < 0.05);
+    fill(6.0f, 1.0f);
+    CHECK(picture.toArgb8Dithered().pixels.front() == 0xFFFFFFFFu);
+    fill(100.4f / 255.0f, 100.4f / 255.0f);
+    for (const uint32_t pixel : picture.toArgb8Dithered().pixels) {
+        CHECK((pixel & 255u) <= (pixel >> 24));
+    }
+}
+
+TEST(imageDisplayNodeIsSavedLoadedAndUndone) {
+    ImageChainRig rig;
+    CHECK(rig.net.imageDisplayNode() == invalidNodeId);
+    CHECK(saveNetwork(rig.net).find("imageDisplay") == std::string::npos);
+    const GraphSnapshot none = snapshotNetwork(rig.net);
+    rig.net.setImageDisplayNode(rig.second);
+    const GraphSnapshot set = snapshotNetwork(rig.net, &none);
+    CHECK(!sameGraph(none, set));
+
+    Network loaded(1);
+    loadNetwork(loaded, saveNetwork(rig.net));
+    CHECK(loaded.imageDisplayNode() == loaded.findNode("second"));
+
+    rig.net.removeNode(rig.second);
+    CHECK(rig.net.imageDisplayNode() == invalidNodeId);
+    restoreSnapshot(rig.net, set);
+    CHECK(rig.net.imageDisplayNode() == rig.second);
+    restoreSnapshot(rig.net, none);
+    CHECK(rig.net.imageDisplayNode() == invalidNodeId);
+}
+
+TEST(imageDisplayNodeRefusesANodeWithoutAnImage) {
+    ImageChainRig rig;
+    const NodeId geometry = pointSource(rig.net, 1);
+    bool refused = false;
+    try {
+        rig.net.setImageDisplayNode(geometry);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused && rig.net.imageDisplayNode() == invalidNodeId);
+    refused = false;
+    try {
+        loadNetwork(rig.net, "{ format: 'jitnodes', version: 1, imageDisplay: 5, nodes: [] }");
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 }  // namespace

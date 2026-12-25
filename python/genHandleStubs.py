@@ -11,7 +11,7 @@ import sys
 
 # The names pyHandles.cpp translates (singleNodeResults, listNodeResults, setNodeResults) and the ids it unwraps.
 SINGLE_RESULTS = {"add_node": "Node", "add_node_with_id": "Node", "find_node": "Node | None", "input_of": "Node | None",
-                  "display_node": "Node | None"}
+                  "display_node": "Node | None", "image_display_node": "Node | None"}
 LIST_RESULTS = {"node_ids", "consumers_of", "execution_order"}
 SET_RESULTS = {"dependents_of"}
 NODE_ARGUMENTS = {"id", "to", "from_", "owner"}

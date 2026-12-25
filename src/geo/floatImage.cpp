@@ -1,7 +1,10 @@
 #include "jitnodes/geo/floatImage.h"
 
+#include "jitnodes/core/threadPool.h"
+
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace jitnodes {
 
@@ -35,41 +38,98 @@ FloatImage FloatImage::fromArgb8(const Image& image) {
     return out;
 }
 
-Image FloatImage::toArgb8() const {
-    const FloatImage encoded = asSrgb();
-    Image out;
-    out.width = width;
-    out.height = height;
-    out.pixels.resize(static_cast<size_t>(std::max(width, 0)) * static_cast<size_t>(std::max(height, 0)));
-    const auto byteOf = [](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    for (size_t i = 0; i < out.pixels.size() && i * 4 + 3 < encoded.rgba.size(); ++i) {
-        out.pixels[i] = (byteOf(encoded.rgba[i * 4 + 3]) << 24) | (byteOf(encoded.rgba[i * 4 + 0]) << 16) | (byteOf(encoded.rgba[i * 4 + 1]) << 8) |
-                        byteOf(encoded.rgba[i * 4 + 2]);
+namespace {
+
+void forEachRow(int height, ThreadPool* pool, const std::function<void(size_t)>& row) {
+    const size_t rows = static_cast<size_t>(std::max(height, 0));
+    if (pool != nullptr) {
+        pool->parallelFor(rows, row);
+        return;
     }
+    for (size_t y = 0; y < rows; ++y) {
+        row(y);
+    }
+}
+
+// Between -0.49 and 0.49 of a level, from the pixel's place.
+float ditherAt(uint32_t x, uint32_t y) {
+    uint32_t h = x * 374761393u + y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return (static_cast<float>(h & 0xFFFFu) / 65535.0f - 0.5f) * 0.98f;
+}
+
+Image toBytes(const FloatImage& picture, ThreadPool* pool, bool dithered) {
+    Image out;
+    out.width = picture.width;
+    out.height = picture.height;
+    out.pixels.resize(static_cast<size_t>(std::max(out.width, 0)) * static_cast<size_t>(std::max(out.height, 0)));
+    if (picture.empty()) {
+        return out;
+    }
+    FloatImage encoded = picture;
+    encoded.convert(false, pool);
+    const size_t across = static_cast<size_t>(out.width);
+    forEachRow(out.height, pool, [&](size_t y) {
+        for (size_t x = 0; x < across; ++x) {
+            const float* px = encoded.rgba.data() + (y * across + x) * 4;
+            const float shift = dithered ? ditherAt(static_cast<uint32_t>(x), static_cast<uint32_t>(y)) : 0.0f;
+            const uint32_t alpha = static_cast<uint32_t>(std::lround(std::clamp(px[3], 0.0f, 1.0f) * 255.0f));
+            const uint32_t most = dithered ? alpha : 255u;   // premultiplied: the dither must not lift a colour above its alpha
+            const auto byteOf = [&](float v) {
+                return std::min(static_cast<uint32_t>(std::lround(std::clamp(std::clamp(v, 0.0f, 1.0f) * 255.0f + shift, 0.0f, 255.0f))), most);
+            };
+            out.pixels[y * across + x] = (alpha << 24) | (byteOf(px[0]) << 16) | (byteOf(px[1]) << 8) | byteOf(px[2]);
+        }
+    });
     return out;
 }
 
-FloatImage FloatImage::asLinear() const { return linear ? *this : converted(true); }
+}  // namespace
 
-FloatImage FloatImage::asSrgb() const { return linear ? converted(false) : *this; }
+Image FloatImage::toArgb8(ThreadPool* pool) const {
+    return toBytes(*this, pool, false);
+}
 
-FloatImage FloatImage::converted(bool toLinear) const {
+Image FloatImage::toArgb8Dithered(ThreadPool* pool) const {
+    return toBytes(*this, pool, true);
+}
+
+FloatImage FloatImage::asLinear() const {
     FloatImage out = *this;
-    out.linear = toLinear;
-    for (size_t i = 0; i + 3 < out.rgba.size(); i += 4) {
-        const float alpha = out.rgba[i + 3];
-        if (alpha <= 0.0f) {
-            continue;
-        }
-        for (size_t c = 0; c < 3; ++c) {
-            const float straight = out.rgba[i + c] / alpha;
-            const float sign = straight < 0.0f ? -1.0f : 1.0f;
-            const float magnitude = std::fabs(straight);
-            const float mapped = toLinear ? srgbToLinear(magnitude) : linearToSrgb(magnitude);
-            out.rgba[i + c] = sign * mapped * alpha;
-        }
-    }
+    out.convert(true);
     return out;
+}
+
+FloatImage FloatImage::asSrgb() const {
+    FloatImage out = *this;
+    out.convert(false);
+    return out;
+}
+
+void FloatImage::convert(bool toLinear, ThreadPool* pool) {
+    if (linear == toLinear) {
+        return;
+    }
+    linear = toLinear;
+    if (empty()) {
+        return;
+    }
+    const size_t stride = static_cast<size_t>(width) * 4u;
+    forEachRow(height, pool, [&](size_t y) {
+        for (size_t i = y * stride; i < (y + 1) * stride; i += 4) {
+            const float alpha = rgba[i + 3];
+            if (alpha <= 0.0f) {
+                continue;
+            }
+            for (size_t c = 0; c < 3; ++c) {
+                const float straight = rgba[i + c] / alpha;
+                const float sign = straight < 0.0f ? -1.0f : 1.0f;
+                const float magnitude = std::fabs(straight);
+                rgba[i + c] = sign * (toLinear ? srgbToLinear(magnitude) : linearToSrgb(magnitude)) * alpha;
+            }
+        }
+    });
 }
 
 }  // namespace jitnodes

@@ -61,7 +61,7 @@ Two layers, on purpose:
    | argument that is a node handle, to a `Node` method | the raw node |
    | argument that is a `Network` handle | the raw network |
    | list, tuple or set of node handles, to a `Network` method | the same container of ids |
-   | result of `add_node`, `add_node_with_id`, `find_node`, `input_of`, `display_node` | a node handle (`None` for "no node") |
+   | result of `add_node`, `add_node_with_id`, `find_node`, `input_of`, `display_node`, `image_display_node` | a node handle (`None` for "no node") |
    | result of `node_ids`, `consumers_of`, `execution_order` | a list of node handles |
    | result of `dependents_of` | a set of node handles |
    | result that is a raw `Node` (from `node(...)`) or `Network` (from `parent()`) | a handle |
@@ -220,6 +220,7 @@ print(line.count)                        # 8.0 again
 | `net.connect(a, b, input_index=0)`, `net.disconnect(b, input_index)` | wire `a` to an input of `b`; a cycle or a bad input raises `RuntimeError` |
 | `net.find_node(name)`, `net.input_of(node, i)`, `net.display_node()` | handle, or `None` |
 | `net.set_display_node(node)` | choose the node `cook_display()` cooks |
+| `net.image_display_node()`, `net.set_image_display_node(node)` | the node whose picture is shown and rendered: the end of a chain of image nodes; `None` when none is set |
 | `net.cook(node)`, `net.cook_display()`, `net.freeze_node(node)` | cook (releases the GIL); returns a `Geometry` |
 | `net.node_ids()`, `net.execution_order(node)`, `net.consumers_of(node)`, `net.dependents_of([nodes])` | lists/sets of handles |
 | `net.set_time(t)`, `net.time()`, `net.set_fps(f)`, `net.fps()` | animation time |

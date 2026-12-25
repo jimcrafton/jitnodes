@@ -209,6 +209,9 @@ public:
     // otherwise, so a derived table can be kept while it stays the same.
     std::uint64_t topologyRevision() const { return topologyRevision_; }
     NodeId displayNode() const { return displayNode_; }
+    // The node whose image is shown and is what the graph renders to: the end of a chain of image nodes. Kept beside the display node (which an
+    // editor may set to a geometry node to look at it) and saved with the network. invalidNodeId when none was set, or when it was removed.
+    NodeId imageDisplayNode() const { return imageDisplayNode_; }
     void removeNode(NodeId id);
     // Swaps the node for a fresh one (same id and name), keeping the wiring that still fits unless `inputs` gives
     // the new wiring. Not allowed while cooking.
@@ -287,6 +290,8 @@ public:
     // @scriptable release_gil
     void freezeNode(NodeId id);
     void setDisplayNode(NodeId id);
+    // Throws std::runtime_error for a node that does not output an image; invalidNodeId clears it.
+    void setImageDisplayNode(NodeId id);
     // @scriptable release_gil
     GeometryHandle cookDisplay() { return cook(displayNode_); }
 
@@ -576,6 +581,7 @@ private:
     std::uint64_t touchedFloor_ = 0;   // the newest revision dropped from the log
     void bumpTopology(NodeId affected = invalidNodeId);   // also logs `affected` as touched; takes a number from a process-wide counter, so no two networks ever share a revision
     NodeId displayNode_ = invalidNodeId;
+    NodeId imageDisplayNode_ = invalidNodeId;
     // Made on first use and dropped when the network gets a parent, so subnets (and their copies in undo snapshots) carry none.
     KernelCompiler& ownCompiler() const;
     ThreadPool* ownPool() const;

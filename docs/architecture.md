@@ -113,6 +113,14 @@ usage and the file-size cost of freeze in [freezeAndBypass.md](freezeAndBypass.m
   absorbed either. The geometry is saved inline in the file (`"frozen"`), so a large one makes a large file; `fileCache` is the way to put such data in a file.
   `setFrozenGeometry(nullptr)` unfreezes.
 
+**Image nodes** (`ImageNode`, `graph/imageNode.h`) take a picture and give a picture: one image input, one image output. A type overrides
+`cookImage`, which changes a linear, premultiplied `FloatImage` in place, and `changesPicture`, which says no when the parameters leave the
+picture as it is; the node then hands on the very image it got, as a bypassed one does. Values above 1 are kept. `apply` runs the node on any
+picture without touching its cooked result.
+
+A network has two display nodes: `displayNode()`, which is cooked and shown, and `imageDisplayNode()`, the end of the chain of image nodes
+between a renderer and the picture people see. Both are saved (`"display"`, `"imageDisplay"`; the second only when set) and undone.
+
 **`NodeRegistry`** maps type names to creators. The built-in types are `line`, `circle`, the closed cubic shapes `rect`, `ellipse`, `polygon` and `star` (design.md, "Topology nodes"), `transform`, `wrangle`,
 `merge`, `attribCreate`, `null`, `resample`, `subdivide`, `flatten`, `copyToPoints`, `blast`, `mirror` (reflections and n-fold copies, `symmetry()` in `src/geo/topology.cpp`), `attribString` and `groupByString` ([strings.md](strings.md)), the point and image nodes
 `generate`, `scatter`, `noise`, `warp`, `colorRamp`, `relax`, `attribBlur`, `wave`, `oscillator`, `pathMotion` and `strokeClean` ([strokes.md](strokes.md)), `remap` ([ramps.md](ramps.md)), `attractor`, `flow`, `voronoi`, `lloyd`, `particles`, `gasField`, `boids`, `springs`, `grow`, `streamlines`, `fluid`, `colonize`, `reactionDiffusion`, `lsystem`, `curveSample`, `ribbon`, `trail`, the curve and layout nodes `smooth`, `offset`, `sort`, `join`, `bevel`, `polar`, `twist`, `peak`, `lattice` and `switch` ([shapes.md](shapes.md)) and `render` (see
