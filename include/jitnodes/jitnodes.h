@@ -14,6 +14,7 @@
 #include "jitnodes/geo/floatImage.h"
 #include "jitnodes/geo/geoFile.h"
 #include "jitnodes/geo/geometry.h"
+#include "jitnodes/geo/imageFilters.h"
 #include "jitnodes/geo/nibBrush.h"
 #include "jitnodes/geo/outlineFit.h"
 #include "jitnodes/geo/pathMotion.h"

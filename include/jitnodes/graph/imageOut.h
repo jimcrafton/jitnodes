@@ -15,7 +15,8 @@ namespace jitnodes {
 //
 // Parameters: `path` ($F is the frame number, $F4 padded to 4 digits), `format` ("auto" takes it from the extension: .exr is EXR, anything else
 // PNG; or "png" / "exr"), `linear` (EXR: store the colour as linear light, converting from the sRGB an 8-bit picture holds), `half` (EXR: 16-bit
-// instead of 32-bit float channels), `compress` (EXR: ZIP), `alpha` (PNG: write an alpha channel with straight colour; off gives RGB over black),
+// instead of 32-bit float channels), `compress` (EXR: ZIP), `alpha` (PNG: write an alpha channel with straight colour; off gives RGB over black;
+// a float picture is dithered lightly),
 // `start`, `end`, `step` (the frames renderRange writes).
 // @scriptable ignore=true
 class ImageOutNode : public ValueNode {

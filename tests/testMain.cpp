@@ -12634,6 +12634,142 @@ TEST(floatImageConvertsTheSameWithAndWithoutAPool) {
     CHECK(linear.toArgb8().pixels == pixels.pixels);
 }
 
+namespace {
+
+FloatImage blackPicture(int width, int height) {
+    FloatImage picture;
+    picture.linear = true;
+    picture.width = width;
+    picture.height = height;
+    picture.rgba.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0.0f);
+    return picture;
+}
+
+// The total of the red channel and its variance along x and y, in pixels.
+struct Spread {
+    double total = 0.0, x = 0.0, y = 0.0;
+};
+
+Spread spreadOf(const FloatImage& picture) {
+    double total = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0;
+    for (int y = 0; y < picture.height; ++y) {
+        for (int x = 0; x < picture.width; ++x) {
+            const double v = picture.rgba[(static_cast<size_t>(y) * static_cast<size_t>(picture.width) + static_cast<size_t>(x)) * 4u];
+            total += v;
+            sx += v * x;
+            sy += v * y;
+            sxx += v * x * x;
+            syy += v * y * y;
+        }
+    }
+    return {total, sxx / total - (sx / total) * (sx / total), syy / total - (sy / total) * (sy / total)};
+}
+
+}  // namespace
+
+TEST(imageFilterBlurSpreadsASpotByItsSigmaAndKeepsTheLight) {
+    for (const float sigma : {0.3f, 0.8f, 2.0f, 5.5f, 12.0f}) {
+        FloatImage picture = blackPicture(161, 151);
+        const size_t middle = (75u * 161u + 80u) * 4u;
+        picture.rgba[middle] = 50.0f;
+        imageFilters::blur(picture, sigma);
+        const Spread spread = spreadOf(picture);
+        CHECK(std::fabs(spread.total - 50.0) < 1e-3);
+        CHECK(std::fabs(spread.x - double(sigma) * sigma) < 0.01 * sigma * sigma);
+        CHECK(std::fabs(spread.y - double(sigma) * sigma) < 0.01 * sigma * sigma);
+        CHECK(picture.rgba[middle + 1u] == 0.0f);
+        if (sigma > 5.0f) {   // the middle of three boxes of that size each way: an eighth less than a Gaussian's
+            const double peak = 50.0 * (0.375 / sigma) * (0.375 / sigma);
+            CHECK(std::fabs(picture.rgba[middle] - peak) < 0.04 * peak);
+        }
+    }
+}
+
+TEST(imageFilterBlurKeepsAnEvenPictureAndIsTheSameOnAPool) {
+    ThreadPool pool(3);
+    FloatImage even = blackPicture(37, 5);
+    std::fill(even.rgba.begin(), even.rgba.end(), 3.0f);
+    imageFilters::blur(even, 40.0f, &pool);   // wider than the picture
+    for (const float v : even.rgba) {
+        CHECK(std::fabs(v - 3.0f) < 1e-4f);
+    }
+    FloatImage picture = blackPicture(99, 70);
+    for (size_t i = 0; i < picture.rgba.size(); ++i) {
+        picture.rgba[i] = static_cast<float>((i * 7919u) % 101u) / 25.0f;
+    }
+    FloatImage alone = picture, still = picture;
+    imageFilters::blur(picture, 3.3f, &pool);
+    imageFilters::blur(alone, 3.3f);
+    CHECK(picture.rgba == alone.rgba);
+    CHECK(imageFilters::halved(still, &pool).rgba == imageFilters::halved(still).rgba);
+    const FloatImage before = still;
+    imageFilters::blur(still, 0.0f);
+    CHECK(still.rgba == before.rgba);
+}
+
+TEST(imageFilterHalvedAndDoubledKeepThePlaceAndTheLight) {
+    FloatImage picture = blackPicture(64, 48);
+    picture.rgba[(20u * 64u + 30u) * 4u] = 8.0f;
+    const FloatImage half = imageFilters::halved(picture);
+    CHECK(half.width == 32 && half.height == 24 && half.linear);
+    CHECK_NEAR(half.rgba[(10u * 32u + 15u) * 4u], 2.0f);
+    const FloatImage back = imageFilters::doubled(half, 64, 48);
+    CHECK(back.width == 64 && back.height == 48);
+    CHECK(std::fabs(spreadOf(back).total - 8.0) < 1e-4);
+    CHECK_NEAR(back.rgba[(20u * 64u + 30u) * 4u], 2.0f * 0.5625f);
+    FloatImage odd = blackPicture(7, 5);
+    std::fill(odd.rgba.begin(), odd.rgba.end(), 1.5f);
+    const FloatImage less = imageFilters::halved(odd);
+    CHECK(less.width == 4 && less.height == 3);
+    for (const float v : imageFilters::doubled(less, 7, 5).rgba) {
+        CHECK_NEAR(v, 1.5f);
+    }
+}
+
+TEST(imageFilterAddWeightedNeedsTheSameSize) {
+    FloatImage a = blackPicture(4, 4), b = blackPicture(4, 4);
+    std::fill(b.rgba.begin(), b.rgba.end(), 4.0f);
+    imageFilters::addWeighted(a, b, 0.5f);
+    CHECK(a.rgba.front() == 2.0f && a.rgba.back() == 2.0f);
+    bool refused = false;
+    try {
+        imageFilters::addWeighted(a, blackPicture(4, 5), 1.0f);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+TEST(imageOutDithersAPngOfAFloatPictureOnly) {
+    FloatImage picture = blackPicture(64, 64);
+    const float between = FloatImage::srgbToLinear(100.5f / 255.0f);
+    for (size_t i = 0; i < picture.rgba.size(); ++i) {
+        picture.rgba[i] = i % 4u == 3u ? 1.0f : between;
+    }
+    ImageOutNode::Settings settings;
+    const auto written = [&](const RenderResult& result, const char* name) {
+        settings.path = imageOutTestPath(name, ".png");
+        ImageOutNode::write(result, settings);
+        const std::string bytes = readFileBytes(settings.path);
+        std::filesystem::remove(settings.path);
+        return bytes;
+    };
+    const auto pngOf = [&](const Image& image) {
+        const std::string path = imageOutTestPath("expected", ".png");
+        writePng(path, image, true);
+        const std::string bytes = readFileBytes(path);
+        std::filesystem::remove(path);
+        return bytes;
+    };
+    const FloatImageResult floats(RenderView(), picture);
+    CHECK(floats.holdsFloat());
+    CHECK(written(floats, "dithered") == pngOf(picture.toArgb8Dithered()));
+    CHECK(written(floats, "dithered") != pngOf(picture.toArgb8()));
+    const ImageResult bytes(RenderView(), picture.toArgb8());
+    CHECK(!bytes.holdsFloat());
+    CHECK(written(bytes, "plain") == pngOf(picture.toArgb8()));
+}
+
 TEST(floatImageDithersOnlyBetweenLevels) {
     ThreadPool pool(3);
     FloatImage picture;

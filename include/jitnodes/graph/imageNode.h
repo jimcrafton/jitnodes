@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>
@@ -15,6 +16,9 @@ namespace jitnodes {
 struct ImageCook {
     double time = 0.0;
     ThreadPool* pool = nullptr;   // may be null
+    double fps = 24.0;            // the document's frame rate
+
+    long long frame() const { return std::llround(time * fps); }
 };
 
 // Base of the nodes that change a picture: one image in, one image out (a colour grade, a vignette). The picture they work on is linear float

@@ -364,7 +364,10 @@ void ImageOutNode::write(const RenderResult& image, const Settings& settings) {
             ExrImage::fromFloatImage(pixels, settings.half).write(partial, settings.compress);
         } else {
             Image pixels;
-            if (!image.readPixels(pixels)) {
+            FloatImage floats;
+            if (image.holdsFloat() && image.readFloatPixels(floats)) {
+                pixels = floats.toArgb8Dithered();
+            } else if (!image.readPixels(pixels)) {
                 throw std::runtime_error("the image cannot be read");
             }
             writePng(partial, pixels, settings.alpha);

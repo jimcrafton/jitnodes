@@ -1,5 +1,7 @@
 #include "jitnodes/graph/imageNode.h"
 
+#include "jitnodes/graph/network.h"
+
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -10,8 +12,16 @@ Value ImageNode::cookValue(CookContext& ctx, const std::vector<Value>& inputs) {
     if (inputs.empty() || !inputs.front().image) {
         throw std::runtime_error(name() + ": no image is connected");
     }
+    ImageCook cook{ctx.time, ctx.pool};
+    const Network* root = ctx.network;
+    while (root != nullptr && root->parent() != nullptr) {
+        root = root->parent();
+    }
+    if (root != nullptr) {
+        cook.fps = root->fps();
+    }
     Value out;
-    out.image = apply(inputs.front().image, ImageCook{ctx.time, ctx.pool});
+    out.image = apply(inputs.front().image, cook);
     return out;
 }
 

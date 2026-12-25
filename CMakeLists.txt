@@ -48,6 +48,7 @@ add_library(jitnodes STATIC
   src/geo/svgExport.cpp
   src/geo/raster.cpp
   src/geo/floatImage.cpp
+  src/geo/imageFilters.cpp
   src/geo/exrFile.cpp
   src/geo/geoFile.cpp
   src/jit/expr.cpp

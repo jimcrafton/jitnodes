@@ -72,6 +72,8 @@ public:
     virtual const RenderView& drawnAt() const = 0;
     // A copy of the pixels, premultiplied 0xAARRGGBB, row 0 at the top. False when they cannot be read.
     virtual bool readPixels(Image& out) const = 0;
+    // True when readFloatPixels has more than the 8-bit pixels say: what is written or shown in 8 bits is then made from the floats, dithered.
+    virtual bool holdsFloat() const { return false; }
     // The same picture as float colour (see FloatImage). The default widens the 8-bit pixels, so every result can be read this way; a renderer
     // that really draws in float overrides it to give the full range, and its readPixels then shows the 8-bit version.
     virtual bool readFloatPixels(FloatImage& out) const {
@@ -93,6 +95,7 @@ public:
         out = pixels_.toArgb8();
         return true;
     }
+    bool holdsFloat() const override { return true; }
     bool readFloatPixels(FloatImage& out) const override {
         out = pixels_;
         return true;
