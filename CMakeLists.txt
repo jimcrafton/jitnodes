@@ -49,6 +49,7 @@ add_library(jitnodes STATIC
   src/geo/raster.cpp
   src/geo/floatImage.cpp
   src/geo/imageFilters.cpp
+  src/geo/apertureBlur.cpp
   src/geo/exrFile.cpp
   src/geo/geoFile.cpp
   src/jit/expr.cpp
@@ -95,7 +96,8 @@ add_library(jitnodes::jitnodes ALIAS jitnodes)
 target_include_directories(jitnodes PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(jitnodes PUBLIC asmjit::asmjit)
-target_include_directories(jitnodes SYSTEM PRIVATE ${JITNODES_JSON5_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/tinyexr)
+target_include_directories(jitnodes SYSTEM PRIVATE ${JITNODES_JSON5_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/tinyexr
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/pocketfft)
 
 if(MSVC)
   target_compile_options(jitnodes PRIVATE /W4 /permissive- /utf-8)

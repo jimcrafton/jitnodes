@@ -118,7 +118,8 @@ usage and the file-size cost of freeze in [freezeAndBypass.md](freezeAndBypass.m
 picture as it is; the node then hands on the very image it got, as a bypassed one does. Values above 1 are kept. `apply` runs the node on any
 picture without touching its cooked result. `ImageCook` has the time and the frame rate; a node that reads them overrides `dependsOnPlayhead`.
 Filters several of them share are in `geo/imageFilters.h`: `blur` (box passes, any sigma at the same cost), `halved`, `doubled`, `addWeighted`,
-all in pixels of the picture given. `RenderResult::holdsFloat` says that a result has more than 8 bits; `imageOut` dithers such a picture in a PNG.
+all in pixels of the picture given; `apertureBlur` spreads every pixel over the shape of a lens opening (`Aperture`: round or a polygon), directly up to 8
+pixels and with pocketfft (`3rdparty/pocketfft`, BSD-3-Clause, header only) beyond. `RenderResult::holdsFloat` says that a result has more than 8 bits; `imageOut` dithers such a picture in a PNG.
 
 A network has two display nodes: `displayNode()`, which is cooked and shown, and `imageDisplayNode()`, the end of the chain of image nodes
 between a renderer and the picture people see. Both are saved (`"display"`, `"imageDisplay"`; the second only when set) and undone.

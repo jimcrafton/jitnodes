@@ -12740,6 +12740,76 @@ TEST(imageFilterAddWeightedNeedsTheSameSize) {
     CHECK(refused);
 }
 
+TEST(apertureBlurTurnsAPointIntoTheShapeOfTheOpening) {
+    for (const float radius : {0.5f, 3.0f, 7.4f, 8.6f, 25.0f}) {   // directly up to a reach of 8, by transform above
+        FloatImage picture = blackPicture(5, 7);
+        for (size_t c = 0; c < 4u; ++c) {
+            picture.rgba[(3u * 5u + 2u) * 4u + c] = c < 3u ? 600.0f : 1.0f;
+        }
+        const imageFilters::Aperture disc{radius, 0, 0.0f};
+        const FloatImage out = imageFilters::apertureBlur(picture, disc, -38, -37, 81, 81);   // the point at (40, 40)
+        CHECK(out.linear && out.width == 81 && out.height == 81);
+        const auto at = [&](int x, int y) { return out.rgba[(size_t(y) * 81u + size_t(x)) * 4u]; };
+        CHECK(std::fabs(spreadOf(out).total - 600.0) < 0.05);
+        if (radius <= 0.5f) {
+            CHECK_NEAR(at(40, 40), 600.0f);
+            continue;
+        }
+        const float level = at(40, 40);
+        CHECK(std::fabs(level - 600.0f / (3.14159f * radius * radius)) < 0.05f * level);
+        CHECK(std::fabs(at(40 + int(radius - 0.6f), 40) - level) < 0.002f * level);
+        CHECK(std::fabs(at(40, 40 - int(radius - 0.6f)) - level) < 0.002f * level);
+        CHECK(at(40 + int(radius + 1.5f), 40) == 0.0f);
+    }
+}
+
+TEST(apertureBlurWithBladesIsAPolygonThatTurns) {
+    for (const float radius : {8.0f, 20.0f}) {
+        FloatImage picture = blackPicture(1, 1);
+        std::fill(picture.rgba.begin(), picture.rgba.end(), 1.0f);
+        const auto lit = [&](const imageFilters::Aperture& shape, double angle, double away) {   // degrees clockwise from straight up
+            const FloatImage out = imageFilters::apertureBlur(picture, shape, -30, -30, 61, 61);
+            const double turn = angle * 3.14159265358979 / 180.0;
+            const int x = 30 + int(std::lround(std::sin(turn) * away)), y = 30 - int(std::lround(std::cos(turn) * away));
+            return out.rgba[(size_t(y) * 61u + size_t(x)) * 4u] > 0.5f * out.rgba[(30u * 61u + 30u) * 4u];
+        };
+        const imageFilters::Aperture triangle{radius, 3, 0.0f}, turned{radius, 3, 60.0f};
+        CHECK(lit(triangle, 0.0, radius * 0.75) && lit(triangle, 120.0, radius * 0.75) && !lit(triangle, 180.0, radius * 0.75));
+        CHECK(!lit(turned, 0.0, radius * 0.75) && lit(turned, 180.0, radius * 0.75));
+        CHECK(lit({radius, 2, 0.0f}, 180.0, radius * 0.75));   // too few blades: round
+    }
+}
+
+TEST(apertureBlurDirectlyAndByTransformAgreeAndAPoolChangesNothing) {
+    ThreadPool pool(3);
+    FloatImage picture = blackPicture(70, 45);
+    for (size_t i = 0; i < picture.rgba.size(); i += 4u) {
+        const float alpha = static_cast<float>((i * 7919u) % 101u) / 100.0f;
+        picture.rgba[i] = alpha * 3.0f;
+        picture.rgba[i + 1u] = alpha * 0.25f;
+        picture.rgba[i + 3u] = alpha;
+    }
+    // Just under and just over the reach where the way changes.
+    const FloatImage under = imageFilters::apertureBlur(picture, {8.4999f, 5, 10.0f}, -10, -4, 80, 40, &pool);
+    const FloatImage over = imageFilters::apertureBlur(picture, {8.5001f, 5, 10.0f}, -10, -4, 80, 40, &pool);
+    CHECK(under.rgba.size() == over.rgba.size());
+    for (size_t i = 0; i < under.rgba.size(); ++i) {
+        CHECK(std::fabs(under.rgba[i] - over.rgba[i]) < 2e-4f);
+    }
+    CHECK(under.rgba == imageFilters::apertureBlur(picture, {8.4999f, 5, 10.0f}, -10, -4, 80, 40).rgba);
+    CHECK(over.rgba == imageFilters::apertureBlur(picture, {8.5001f, 5, 10.0f}, -10, -4, 80, 40).rgba);
+    // A part of the picture is the same pixels as the whole.
+    const FloatImage part = imageFilters::apertureBlur(picture, {12.0f, 0, 0.0f}, 20, 10, 9, 8);
+    const FloatImage whole = imageFilters::apertureBlur(picture, {12.0f, 0, 0.0f}, 0, 0, 70, 45);
+    for (size_t y = 0; y < 8u; ++y) {
+        for (size_t x = 0; x < 36u; ++x) {
+            CHECK(std::fabs(part.rgba[y * 36u + x] - whole.rgba[(y + 10u) * 280u + 80u + x]) < 1e-5f);
+        }
+    }
+    CHECK(imageFilters::apertureBlur(picture, {12.0f, 0, 0.0f}, 200, 0, 5, 5).rgba == std::vector<float>(100u, 0.0f));
+    CHECK(imageFilters::apertureBlur(picture, {0.4f, 0, 0.0f}, 0, 0, 70, 45).rgba == picture.rgba);
+}
+
 TEST(imageOutDithersAPngOfAFloatPictureOnly) {
     FloatImage picture = blackPicture(64, 64);
     const float between = FloatImage::srgbToLinear(100.5f / 255.0f);

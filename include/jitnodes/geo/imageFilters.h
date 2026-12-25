@@ -24,6 +24,23 @@ FloatImage doubled(const FloatImage& picture, int width, int height, ThreadPool*
 // Adds `from` times `weight` to `to`. Throws std::invalid_argument when their sizes differ.
 void addWeighted(FloatImage& to, const FloatImage& from, float weight, ThreadPool* pool = nullptr);
 
+// The opening of a lens: a round one, or a polygon with `blades` corners (3 or more) `radius` pixels from its middle, the first one straight up,
+// turned clockwise by `rotation` degrees. A radius of half a pixel or less is a point.
+// @scriptable ignore=true
+struct Aperture {
+    float radius = 0.0f;
+    int blades = 0;
+    float rotation = 0.0f;
+
+    // How many pixels past itself a pixel spreads.
+    int reach() const;
+};
+
+// The part `width` x `height` at (left, top), which may lie outside it, of the picture out of focus: every pixel spread evenly over the shape of
+// the opening, so a bright point becomes that shape. Beyond the picture there is nothing (transparent). Small shapes are spread directly, big
+// ones by a Fourier transform; the two agree but for its rounding.
+FloatImage apertureBlur(const FloatImage& picture, const Aperture& aperture, int left, int top, int width, int height, ThreadPool* pool = nullptr);
+
 }  // namespace imageFilters
 
 }  // namespace jitnodes
