@@ -12617,6 +12617,25 @@ TEST(imageNodeApplyMatchesTheCookAndLeavesItAlone) {
     CHECK(rig.net.node(rig.first).cookCount() == cooks && rig.net.cookImage(rig.first) == cooked);
 }
 
+TEST(imageNodesHandOnTheLightsOfThePicture) {
+    registerImageTestNodes();
+    SceneLight light;
+    light.name = "sun";
+    light.x = 0.25f;
+    light.cover = 0.5f;
+    FloatImage pixels;
+    pixels.width = pixels.height = 2;
+    pixels.linear = true;
+    pixels.rgba.assign(16, 0.5f);
+    const auto drawn = std::make_shared<FloatImageResult>(testWindow(), pixels, std::vector<SceneLight>{light});
+    const std::unique_ptr<Node> node = NodeRegistry::instance().create("testImageGain");
+    node->setFloat("gain", 2.0f);
+    const ImageHandle brighter = static_cast<ImageNode&>(*node).apply(drawn, ImageCook());
+    CHECK(brighter != drawn);
+    CHECK(brighter->lights().size() == 1 && brighter->lights()[0].name == "sun" && brighter->lights()[0].x == 0.25f && brighter->lights()[0].cover == 0.5f);
+    CHECK(ImageResult(testWindow(), Image()).lights().empty());
+}
+
 TEST(floatImageConvertsTheSameWithAndWithoutAPool) {
     Image pixels;
     pixels.width = 37;

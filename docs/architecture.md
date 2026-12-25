@@ -119,7 +119,8 @@ picture as it is; the node then hands on the very image it got, as a bypassed on
 picture without touching its cooked result. `ImageCook` has the time and the frame rate; a node that reads them overrides `dependsOnPlayhead`.
 Filters several of them share are in `geo/imageFilters.h`: `blur` (box passes, any sigma at the same cost), `halved`, `doubled`, `addWeighted`,
 all in pixels of the picture given; `apertureBlur` spreads every pixel over the shape of a lens opening (`Aperture`: round or a polygon), directly up to 8
-pixels and with pocketfft (`3rdparty/pocketfft`, BSD-3-Clause, header only) beyond. `RenderResult::holdsFloat` says that a result has more than 8 bits; `imageOut` dithers such a picture in a PNG.
+pixels and with pocketfft (`3rdparty/pocketfft`, BSD-3-Clause, header only) beyond. `RenderResult::lights` is a small list of the lights in the scene that was drawn (`SceneLight`: place as a fraction
+of the picture, linear colour, stops, how much is covered); the renderer fills it in, `ImageNode::apply` gives it to the node (`ImageCook::lights`) and hands it on. `RenderResult::holdsFloat` says that a result has more than 8 bits; `imageOut` dithers such a picture in a PNG.
 
 A network has two display nodes: `displayNode()`, which is cooked and shown, and `imageDisplayNode()`, the end of the chain of image nodes
 between a renderer and the picture people see. Both are saved (`"display"`, `"imageDisplay"`; the second only when set) and undone.

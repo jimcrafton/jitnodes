@@ -4,6 +4,9 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "jitnodes/core/matrix2d.h"
 #include "jitnodes/geo/floatImage.h"
@@ -63,6 +66,20 @@ struct RenderView {
     bool operator!=(const RenderView& other) const { return !(*this == other); }
 };
 
+// A light of the scene as a picture shows it: what an image node such as a lens flare draws around. Distances are fractions of the picture's size,
+// so they are the same for a picture drawn at half the size.
+struct SceneLight {
+    std::string name;                           // of its node
+    std::string label;                          // what people call it
+    float x = 0.0f, y = 0.0f;                   // 0 to 1 across and down the picture; less or more outside it
+    float r = 1.0f, g = 1.0f, b = 1.0f;         // linear
+    float brightness = 0.0f;                    // stops
+    float cover = 0.0f;                         // how much of it is hidden, 0 to 1
+    float outside = 0.0f;                       // how far past the nearest edge it is, in picture heights; 0 inside
+    int blades = 0;                             // corners of the opening of the lens it is seen through; 0: round, or no lens
+    float bladeRotation = 0.0f;                 // degrees clockwise
+};
+
 // What a renderer node made. Abstract so the pixels can live anywhere: in memory now (ImageResult, or a Blend2D image in an application), in a
 // GPU texture later. A viewer that knows the concrete type presents it directly; anything else reads the pixels.
 class RenderResult {
@@ -70,6 +87,11 @@ public:
     virtual ~RenderResult() = default;
     // The view the pixels were drawn at.
     virtual const RenderView& drawnAt() const = 0;
+    // The lights in the scene that was drawn. The pixels do not show them; an image node hands them on with its picture.
+    virtual const std::vector<SceneLight>& lights() const {
+        static const std::vector<SceneLight> none;
+        return none;
+    }
     // A copy of the pixels, premultiplied 0xAARRGGBB, row 0 at the top. False when they cannot be read.
     virtual bool readPixels(Image& out) const = 0;
     // True when readFloatPixels has more than the 8-bit pixels say: what is written or shown in 8 bits is then made from the floats, dithered.
@@ -89,8 +111,10 @@ public:
 // A result held as float colour in memory.
 class FloatImageResult : public RenderResult {
 public:
-    FloatImageResult(RenderView view, FloatImage pixels) : view_(view), pixels_(std::move(pixels)) {}
+    FloatImageResult(RenderView view, FloatImage pixels, std::vector<SceneLight> lights = {})
+        : view_(view), pixels_(std::move(pixels)), lights_(std::move(lights)) {}
     const RenderView& drawnAt() const override { return view_; }
+    const std::vector<SceneLight>& lights() const override { return lights_; }
     bool readPixels(Image& out) const override {
         out = pixels_.toArgb8();
         return true;
@@ -105,6 +129,7 @@ public:
 private:
     RenderView view_;
     FloatImage pixels_;
+    std::vector<SceneLight> lights_;
 };
 
 // A result held as an Image in memory.

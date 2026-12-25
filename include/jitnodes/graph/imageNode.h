@@ -17,12 +17,13 @@ struct ImageCook {
     double time = 0.0;
     ThreadPool* pool = nullptr;   // may be null
     double fps = 24.0;            // the document's frame rate
+    std::vector<SceneLight> lights;   // those of the picture; ImageNode::apply fills them in
 
     long long frame() const { return std::llround(time * fps); }
 };
 
 // Base of the nodes that change a picture: one image in, one image out (a colour grade, a vignette). The picture they work on is linear float
-// with premultiplied alpha and may hold values above 1, which a node keeps. A bypassed node, or one that says it changes nothing, hands on the
+// with premultiplied alpha and may hold values above 1, which a node keeps; its lights (RenderResult::lights) go on unchanged. A bypassed node, or one that says it changes nothing, hands on the
 // image it got, so it costs nothing.
 // @scriptable ignore=true
 class ImageNode : public ValueNode {
@@ -41,6 +42,11 @@ public:
 protected:
     // False when the parameters are such that the picture would stay as it is.
     virtual bool changesPicture() const { return true; }
+    // The same for a node that also needs something of the picture's (its lights).
+    virtual bool changesPicture(const ImageCook& cook) const {
+        (void)cook;
+        return changesPicture();
+    }
     // Changes `picture` (linear, premultiplied) in place. Sizes and distances are fractions of the picture's own size, never pixels.
     virtual void cookImage(FloatImage& picture, const ImageCook& cook) const = 0;
 
