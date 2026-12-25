@@ -1,0 +1,46 @@
+#include "jitnodes/graph/imageNode.h"
+
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace jitnodes {
+
+Value ImageNode::cookValue(CookContext& ctx, const std::vector<Value>& inputs) {
+    if (inputs.empty() || !inputs.front().image) {
+        throw std::runtime_error(name() + ": no image is connected");
+    }
+    Value out;
+    out.image = apply(inputs.front().image, ImageCook{ctx.time, ctx.pool});
+    return out;
+}
+
+ImageHandle ImageNode::apply(const ImageHandle& picture, const ImageCook& cook) const {
+    if (!picture || bypassed() || !changesPicture()) {
+        return picture;
+    }
+    FloatImage pixels;
+    if (!picture->readFloatPixels(pixels)) {
+        throw std::runtime_error(name() + ": the image cannot be read");
+    }
+    pixels.convert(true, cook.pool);
+    cookImage(pixels, cook);
+    return std::make_shared<FloatImageResult>(picture->drawnAt(), std::move(pixels));
+}
+
+void ImageNode::forEachRow(FloatImage& picture, ThreadPool* pool, const std::function<void(int, float*)>& row) {
+    if (picture.empty()) {
+        return;
+    }
+    const size_t stride = static_cast<size_t>(picture.width) * 4u;
+    const auto one = [&](size_t y) { row(static_cast<int>(y), picture.rgba.data() + y * stride); };
+    if (pool != nullptr) {
+        pool->parallelFor(static_cast<size_t>(picture.height), one);
+        return;
+    }
+    for (size_t y = 0; y < static_cast<size_t>(picture.height); ++y) {
+        one(y);
+    }
+}
+
+}  // namespace jitnodes
