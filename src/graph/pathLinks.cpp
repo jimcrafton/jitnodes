@@ -148,10 +148,27 @@ std::vector<PathLink> pathLinksOf(const Network& net, NodeId id, const NodeChain
     return links;
 }
 
+static bool hasChain(const Network& root, const NodeChain& chain) {
+    const Network* net = &root;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        const NodeId at = net == nullptr ? invalidNodeId : net->findNode(chain[i]);
+        if (at == invalidNodeId) {
+            return false;
+        }
+        net = net->node(at).childNetwork();
+    }
+    return !chain.empty();
+}
+
 std::vector<PathLink> allPathLinks(const Network& root) {
     std::vector<PathLink> links;
     for (const NodeId id : root.nodeIds()) {
         collectLinks(root, id, NodeChain{root.node(id).name()}, links);
+    }
+    for (PathLink& link : links) {
+        if (!link.target.empty() && !hasChain(root, link.target)) {
+            link.target.clear();
+        }
     }
     return links;
 }

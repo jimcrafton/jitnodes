@@ -11899,6 +11899,12 @@ TEST(relinkingPathsAfterAMoveKeepsThemOnTheSameNode) {
     // Nothing more to do: a second relink of fresh links changes nothing.
     CHECK(relinkPaths(rig.net, allPathLinks(rig.net), {}).changed.empty());
 
+    // A path that led nowhere before the edit does not make it lose anything.
+    reader.setExpression("sx", "ch(\"../../nothing/tx\")");
+    CHECK(relinkPaths(rig.net, allPathLinks(rig.net), {}).lost.empty());
+    CHECK(reader.expression("sx") == "ch(\"../../nothing/tx\")");
+    reader.setExpression("sx", "");
+
     // A target that is gone is lost, and nothing is rewritten.
     const std::vector<PathLink> again = allPathLinks(rig.net);
     rig.inL().removeNode(moved);

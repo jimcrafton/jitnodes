@@ -43,7 +43,7 @@ struct PathLink {
 
 // The links of node `id` of `net` and of every node inside it, the node taken to be at `as` (where a pasted node was copied from).
 std::vector<PathLink> pathLinksOf(const Network& net, NodeId id, const NodeChain& as);
-// Every link of the document whose root network is `root`.
+// Every link of the document whose root network is `root`; one that leads nowhere has no target.
 std::vector<PathLink> allPathLinks(const Network& root);
 
 // Where moved nodes went: an old chain to its new one. A node inside a moved one moves with it.
