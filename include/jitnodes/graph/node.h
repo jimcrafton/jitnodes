@@ -211,7 +211,8 @@ public:
     // Moves every parameter's animation from layer `from` to `to` for each entry; a layer not in `ids` stays. Used by paste.
     // @scriptable ignore=true
     void remapAnimLayers(const std::map<std::uint32_t, std::uint32_t>& ids);
-    // Hands each expression (the base's and every layer's) to `rewrite` and sets the result when it differs.
+    // Hands each expression (the base's and every layer's) to `rewrite` and sets the result when it differs. A node path parameter that is
+    // set comes after them as `nodepath("<its text>")`, so that whatever rewrites paths rewrites links too.
     // @scriptable ignore=true
     void rewriteExpressions(const std::function<std::string(const std::string&)>& rewrite);
     // Hands each expression that is not empty to `visit`, in the order rewriteExpressions does.
@@ -244,6 +245,12 @@ public:
     bool isSpareRamp(const std::string& name) const { return spareRamps_.count(name) != 0; }
     std::vector<std::string> spareRampNames() const { return std::vector<std::string>(spareRamps_.begin(), spareRamps_.end()); }
     bool hasString(const std::string& name) const { return strings_.count(name) != 0; }
+
+    // A node path parameter is a string parameter whose text names another node, as worldx() takes it (`../../curve1`, `/Layer1/curve1`; empty:
+    // none). It is a link: an edit or a key of that node, or a move of anything around either node, reaches this one, and renaming, grouping
+    // and pasting rewrite the text as they do a path in an expression. Network::linkedNode finds the node.
+    bool isNodePathParam(const std::string& name) const { return nodePathParams_.count(name) != 0; }
+    std::vector<std::string> nodePathNames() const { return std::vector<std::string>(nodePathParams_.begin(), nodePathParams_.end()); }
 
     // Geometry parameters hold authored geometry (a drawn curve, a point cloud): saved with the node in full, so they take part in undo
     // snapshots, clips and copies like any other parameter. A null handle and an empty geometry are the same, and read back as an empty one.
@@ -418,6 +425,7 @@ protected:
     void declareString(const std::string& name, const std::string& defaultValue);
     // A string parameter that holds a Ramp; `defaultText` must be a valid ramp.
     void declareRamp(const std::string& name, const std::string& defaultText);
+    void declareNodePath(const std::string& name);
     // Called by setString after a string parameter changed value, before the node is marked dirty. A node type whose text defines
     // parameters (the wrangle's declared ones) adds and removes spare floats here. Must not throw.
     virtual void stringChanged(const std::string& name) { (void)name; }
@@ -530,6 +538,7 @@ private:
     FlatMap<std::string, FloatParam> floats_;   // see FlatMap: a reference to one parameter lasts only until the next is added or removed
     LazyContainer<std::map<std::string, std::string>> strings_;
     LazyContainer<std::set<std::string>> rampParams_;
+    LazyContainer<std::set<std::string>> nodePathParams_;
     LazyContainer<std::map<std::string, GeometryHandle>> geometries_;
     LazyContainer<std::set<std::string>> referencedNodes_;
     LazyContainer<std::set<std::string>> spare_;

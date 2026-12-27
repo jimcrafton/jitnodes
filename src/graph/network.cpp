@@ -283,7 +283,7 @@ void Network::fitInputs(Slot& s) {
 }
 
 void Network::removeNode(NodeId id) {
-    slot(id);
+    markDirty(id);   // what reads it by name or path has nothing to read now
     std::vector<NodeId> consumers;
     if (auto it = consumers_.find(id); it != consumers_.end()) consumers = it->second;
     std::sort(consumers.begin(), consumers.end());
@@ -546,6 +546,20 @@ void Network::rewriteSymbols(NodeId id, const std::map<std::string, std::string>
     n.rewriteExpressions([&](const std::string& expression) { return renameReferences(expression, renames); });
 }
 
+bool Network::mayBeReadByPath(NodeId id) const {
+    // A path that steps through the node is, at some network on the way up, a reference to the node or to the subnet that holds it.
+    const Network* level = this;
+    NodeId at = id;
+    while (level != nullptr) {
+        if (level->referrers_.count(level->node(at).name()) != 0) {
+            return true;
+        }
+        at = level->owner_;
+        level = level->parent_;
+    }
+    return false;
+}
+
 void Network::renameNode(NodeId id, const std::string& newName) {
     Node& target = *slot(id).node;
     if (newName == target.name_) return;
@@ -554,16 +568,7 @@ void Network::renameNode(NodeId id, const std::string& newName) {
     if (!valid) throw std::runtime_error("a node name uses letters, digits and underscores and does not start with a digit");
     if (findNode(newName) != invalidNodeId) throw std::runtime_error("a node named '" + newName + "' already exists");
     const std::map<std::string, std::string> renames{{target.name_, newName}};
-    // A path that steps through the node is, at some network on the way up, a reference to the node or to the subnet that holds it.
-    bool referenced = false;
-    const Network* level = this;
-    NodeId at = id;
-    while (level != nullptr && !referenced) {
-        referenced = level->referrers_.count(level->node(at).name()) != 0;
-        at = level->owner_;
-        level = level->parent_;
-    }
-    if (referenced) {
+    if (mayBeReadByPath(id)) {
         root().rewritePathsTo(*this, id, newName);
     }
     for (auto& entry : slots_) rewriteSymbols(entry.first, renames);
@@ -826,7 +831,7 @@ bool Network::setTime(double t) {
         for (const auto& entry : slots_) {
             const Node& n = *entry.second.node;
             if (n.frozen_ && !n.bypassed_) continue;
-            bool candidate = n.childNetwork() != nullptr || n.dependsOnPlayhead();
+            bool candidate = n.childNetwork() != nullptr || n.dependsOnPlayhead() || !n.nodePathParams_.empty();
             for (auto it = n.floats_.begin(); !candidate && it != n.floats_.end(); ++it) candidate = it->second.animated();
             if (candidate && dependsOnTime(entry.first)) timeAffected_.push_back(entry.first);
         }
@@ -1242,6 +1247,11 @@ float Network::paramValueQuiet(NodeId id, const std::string& name) const {
     return quietParamValue(id, name, time_, visiting);
 }
 
+float Network::paramValueQuiet(NodeId id, const std::string& name, double t) const {
+    PathVisits visiting;
+    return quietParamValue(id, name, t, visiting);
+}
+
 void Network::evaluateParams(Node& n) {
     for (const auto& entry : n.floats_)
         if (entry.second.animated()) paramValue(n.id_, entry.first);
@@ -1320,7 +1330,45 @@ bool hasOwnTransform(const Node& n) { return n.hasObjectTransform() || n.typeNam
 
 }  // namespace
 
-float Network::quietWorldValue(NodeId id, WorldValue value, double time, PathVisits& visiting) const {
+Matrix2D Network::worldMatrixAt(NodeId id, double time) const {
+    PathVisits visiting;
+    return quietWorldMatrix(id, time, visiting, nullptr);
+}
+
+std::pair<const Network*, NodeId> Network::linkedNode(NodeId id, const std::string& param) const {
+    const std::optional<ParamPath> path = parseNodePath(node(id).getString(param));
+    return path ? pathTarget(id, *path) : std::pair<const Network*, NodeId>{nullptr, invalidNodeId};
+}
+
+bool Network::linksFollowTime(NodeId id) const {
+    if (node(id).nodePathNames().empty()) {
+        return false;
+    }
+    // Two nodes that name each other would ask forever.
+    thread_local std::set<std::pair<const Network*, NodeId>> asked;
+    const std::pair<const Network*, NodeId> self{this, id};
+    if (!asked.insert(self).second) {
+        return false;
+    }
+    struct Guard {
+        std::set<std::pair<const Network*, NodeId>>& set;
+        std::pair<const Network*, NodeId> key;
+        ~Guard() { set.erase(key); }
+    } guard{asked, self};
+    for (const std::string& param : node(id).nodePathNames()) {
+        const auto [network, target] = linkedNode(id, param);
+        if (network == nullptr) {
+            continue;
+        }
+        PathVisits visiting;
+        if (network->dependsOnTime(target) || network->worldFollowsTime(target, visiting) || worldFollowsTime(id, visiting)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Matrix2D Network::quietWorldMatrix(NodeId id, double time, PathVisits& visiting, double* turned) const {
     Matrix2D m;
     double rot = 0.0;
     const Network* net = this;
@@ -1342,6 +1390,15 @@ float Network::quietWorldValue(NodeId id, WorldValue value, double time, PathVis
         at = net->owner_;
         net = net->parent_;
     }
+    if (turned != nullptr) {
+        *turned = rot;
+    }
+    return m;
+}
+
+float Network::quietWorldValue(NodeId id, WorldValue value, double time, PathVisits& visiting) const {
+    double rot = 0.0;
+    const Matrix2D m = quietWorldMatrix(id, time, visiting, &rot);
     switch (value) {
         case WorldValue::x: return static_cast<float>(m.e);
         case WorldValue::y: return static_cast<float>(m.f);
@@ -1529,7 +1586,7 @@ bool Network::dependsOnTime(NodeId id) const {
     for (const auto& entry : n.floats_)
         // A plain number cannot depend on time; skipping it avoids the lookups by name, which dominate when a graph has thousands of nodes.
         if (entry.second.animated() && paramDependsOnTime(id, entry.first, visiting)) return true;
-    return n.childDependsOnTime() || n.dependsOnPlayhead();
+    return n.childDependsOnTime() || n.dependsOnPlayhead() || linksFollowTime(id);
 }
 
 bool Network::anyDependsOnTime() const {

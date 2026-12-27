@@ -181,7 +181,7 @@ std::vector<PathSpan> pathSpansIn(const std::string& expression) {
         }
         const std::string name = expression.substr(i, end - i);
         WorldValue world = WorldValue::x;
-        const bool node = worldFunction(name, world);
+        const bool node = worldFunction(name, world) || name == nodePathFunction;
         i = end;
         if (name != "ch" && !node) {
             continue;

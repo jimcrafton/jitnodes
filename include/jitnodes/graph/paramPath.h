@@ -50,8 +50,11 @@ inline bool isPathSymbol(const std::string& symbol) { return symbol.find('/') !=
 // hold the reading node's network (0 in the root network): an absolute path reads as the relative one that climbs to the root.
 std::string pathReference(const ParamPath& path, int depth);
 
+// The function a node path parameter's text stands in where expressions are gone through (Node::forEachExpression). No expression can call it.
+inline constexpr const char* nodePathFunction = "nodepath";
+
 // Where the text of each path literal in an expression starts and ends (the quotes left out): `ch("...")` holds a parameter path,
-// `worldx("...")` and the other world functions a node path (`node`).
+// `worldx("...")`, the other world functions and nodePathFunction a node path (`node`).
 struct PathSpan {
     size_t begin = 0;
     size_t end = 0;

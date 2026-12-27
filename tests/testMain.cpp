@@ -11796,6 +11796,78 @@ TEST(pathsBetweenNodeChainsAreAsShortAsTheyCanBe) {
     CHECK(findChain(rig.net, {"L", "nope"}).first == nullptr && findChain(rig.net, {}).first == nullptr);
 }
 
+// A node that reads where the node its `target` names is on the page, and its tx.
+struct LinkReader : Node {
+    float x = -1.0f, tx = -1.0f;
+    int cooks = 0;
+    LinkReader() : Node("null", 1) { declareNodePath("target"); }
+    GeometryHandle cook(CookContext& context, const std::vector<GeometryHandle>& inputs) override {
+        ++cooks;
+        x = tx = -1.0f;
+        const auto [network, id] = context.network->linkedNode(context.node, "target");
+        if (network != nullptr) {
+            x = float(network->worldMatrixAt(id, context.time).apply(0.0, 0.0).first);
+            tx = network->paramValueQuiet(id, "tx", context.time);
+        }
+        return inputs.front();
+    }
+};
+
+TEST(aNodePathParameterLinksToANodeAndFollowsItAndWhatIsAroundIt) {
+    WorldRig rig;
+    rig.inK().replaceNode(rig.r, std::make_unique<LinkReader>());
+    auto& reader = static_cast<LinkReader&>(rig.inK().node(rig.r));
+    CHECK(reader.isNodePathParam("target") && !reader.isNodePathParam("tx") && reader.nodePathNames() == std::vector<std::string>{"target"});
+    rig.net.cook(rig.k);
+    CHECK(reader.x == -1.0f);
+    CHECK(!rig.inG().mayBeReadByPath(rig.t));
+    reader.setString("target", "../../L/G/t");
+    CHECK(rig.inG().mayBeReadByPath(rig.t));
+    const auto cooked = [&] { rig.net.cook(rig.k); return reader.x; };
+    const float x = cooked();
+    CHECK_NEAR(x, rig.inG().worldValueAt(rig.t, WorldValue::x, 0.0));
+    CHECK_NEAR(reader.tx, 1.0f);
+
+    // Edits, a move of what is around it, keys and the time reach the reader; another node's do not.
+    rig.inG().node(rig.t).setFloat("tx", 4.0f);
+    cooked();
+    CHECK_NEAR(reader.tx, 4.0f);
+    rig.net.node(rig.l).setFloat("tx", 30.0f);
+    CHECK_NEAR(cooked(), x + 20.0f);
+    const int cooks = reader.cooks;
+    rig.inK().node(rig.lk).setFloat("x2", 5.0f);
+    cooked();
+    CHECK(reader.cooks == cooks + 1);   // it is the reader's input
+    cooked();
+    CHECK(reader.cooks == cooks + 1);
+    rig.net.node(rig.l).setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {2.0, 100.0f, KeyInterp::linear}});
+    CHECK(rig.inK().dependsOnTime(rig.r));
+    rig.net.setTime(1.0);
+    const float middle = cooked();
+    rig.net.setTime(2.0);
+    CHECK_NEAR(cooked(), middle + 50.0f);
+
+    // Renames and pastes rewrite the text; the file keeps it.
+    rig.inL().renameNode(rig.g, "Group");
+    CHECK(reader.getString("target") == "../../L/Group/t");
+    rig.net.renameNode(rig.l, "Layer");
+    CHECK(reader.getString("target") == "../../Layer/Group/t");
+    const std::vector<PathLink> links = allPathLinks(rig.net);
+    CHECK(links.size() == 1);
+    const NodeId moved = pasteNodes(rig.inL(), {copyNode(rig.inG(), rig.t)}).front();
+    const std::string name = rig.inL().node(moved).name();
+    rig.inG().removeNode(rig.t);
+    CHECK(relinkPaths(rig.net, links, {{{"Layer", "Group", "t"}, {"Layer", name}}}).lost.empty());
+    CHECK(reader.getString("target") == "../../Layer/" + name);
+    CHECK(cooked() != -1.0f);
+    rig.inL().removeNode(moved);
+    CHECK(cooked() == -1.0f);   // gone: nothing is there
+    reader.setString("target", "not a path");
+    CHECK(cooked() == -1.0f);
+    reader.setString("target", "");
+    CHECK(allPathLinks(rig.net).empty() && rig.net.indexesConsistent());
+}
+
 TEST(relinkingPathsAfterAMoveKeepsThemOnTheSameNode) {
     WorldRig rig;
     Node& reader = rig.inK().node(rig.r);

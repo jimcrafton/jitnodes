@@ -186,6 +186,12 @@ against a scan; the tests call it). Graphs of 30,000 nodes connect, edit, plan a
   lead to the target's new place, as relative or absolute as they were (`pathBetween` makes the shortest relative one). A target
   that cannot be found any more makes it change nothing and report the link as lost. `referencesToPaths` turns `name.param` /
   `parent.param` into the equal `ch()` paths first, so name references a move would split can follow too.
+- *Node path parameters* (`Node::declareNodePath`): a string parameter whose text names a node, as `worldx()` takes it (`../../curve1`, `/Layer1/curve1`;
+  empty: none). It is a link: the node named joins the references like a path in an expression, together with every subnet around the reader and around the
+  node, so an edit or key of the node and a move of anything around either dirties the reader, and `linksFollowTime` counts them in time dependence.
+  `forEachExpression` / `rewriteExpressions` hand it out as `nodepath("<text>")`, which is how renames, pastes and `relinkPaths` rewrite it; no expression
+  can call `nodepath`. While cooking, a node finds what is linked with `Network::linkedNode` and reads it with the quiet calls (`paramValueQuiet` at a
+  time, `worldMatrixAt`), which write nothing. curvy's text on a path is the user of this.
 - *Nodes read by name while cooking*: a node type whose `cook()` reads another node's parameters itself (with
   `Network::paramValueQuiet`, which writes nothing) names them in `readNodes()`. They join `referencedNodes()`, so an edit, a key, the
   time or a rename of such a node dirties the reader as it does through an expression. It calls `readNodesChanged()` when the names

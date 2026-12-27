@@ -237,6 +237,16 @@ public:
     // `transform` node or has an object transform, then the object transforms (values, then offset) of the subnets around it, out to the
     // root. Values are the shown ones (animation layers included). Throws std::runtime_error on an expression cycle.
     float worldValueAt(NodeId id, WorldValue value, double time) const;
+    // The matrix those come from: from the node's space (what a `transform` node takes in, what an object transform is applied to) to the
+    // page's. Like worldValueAt it writes nothing, so a node may ask while other networks cook.
+    // @scriptable ignore=true
+    Matrix2D worldMatrixAt(NodeId id, double time) const;
+    // Whether a path may lead to node `id` or through it: false says that none does, without going through the graph.
+    // @scriptable ignore=true
+    bool mayBeReadByPath(NodeId id) const;
+    // The node a node path parameter of node `id` names (Node::isNodePathParam); a null network when it is empty or leads nowhere.
+    // @scriptable ignore=true
+    std::pair<const Network*, NodeId> linkedNode(NodeId id, const std::string& param) const;
     // The references of this network's nodes that leave it ("../name" and the like, see pathReference), with how many nodes hold each.
     const std::map<std::string, int>& outwardReferences() const { return outward_; }
     // Marks every node that reads a parameter outside this network dirty (the owning subnet does when it cooks).
@@ -410,6 +420,9 @@ public:
     // The same at the current time, changing nothing at all, not even the values the nodes hold resolved: safe beside another reader.
     // @scriptable ignore=true
     float paramValueQuiet(NodeId id, const std::string& name) const;
+    // The same at time t.
+    // @scriptable ignore=true
+    float paramValueQuiet(NodeId id, const std::string& name, double t) const;
     bool dependsOnTime(NodeId id) const;
 
     // Animation layers (docs/animLayers.md). The table, bottom first, belongs to the root network: a subnet's calls reach the root's. A
@@ -520,6 +533,10 @@ private:
     float pathValue(NodeId owner, const std::string& symbol, double time, PathVisits& visiting) const;
     float quietWorldValue(NodeId id, WorldValue value, double time, PathVisits& visiting) const;
     bool worldFollowsTime(NodeId id, PathVisits& visiting) const;
+    // `turned`: the sum of the rotations too, when it is not null.
+    Matrix2D quietWorldMatrix(NodeId id, double time, PathVisits& visiting, double* turned) const;
+    // Whether what a node path parameter of the node names changes with time, or where either of the two is on the page does.
+    bool linksFollowTime(NodeId id) const;
     struct PathStop {
         const Network* network = nullptr;
         NodeId id = invalidNodeId;   // invalidNodeId with a network: the top network itself, which no node holds

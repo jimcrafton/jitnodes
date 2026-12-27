@@ -151,6 +151,11 @@ bool Node::floatMaximum(const std::string& name, float& value) const {
 
 void Node::declareString(const std::string& name, const std::string& defaultValue) { strings_[name] = defaultValue; }
 
+void Node::declareNodePath(const std::string& name) {
+    strings_[name] = std::string();
+    nodePathParams_.insert(name);
+}
+
 void Node::declareRamp(const std::string& name, const std::string& defaultText) {
     const std::string problem = Ramp::check(defaultText);
     if (!problem.empty()) {
@@ -535,6 +540,15 @@ void Node::remapAnimLayers(const std::map<std::uint32_t, std::uint32_t>& ids) {
     }
 }
 
+namespace {
+
+// A node path parameter as pathSpansIn reads it; empty when there is no path in it.
+std::string nodePathText(const std::string& path) {
+    return parseNodePath(path) ? std::string(nodePathFunction) + "(\"" + path + "\")" : std::string();
+}
+
+}  // namespace
+
 void Node::rewriteExpressions(const std::function<std::string(const std::string&)>& rewrite) {
     for (const std::string& param : floatNames()) {
         const std::string& base = expression(param);
@@ -555,6 +569,19 @@ void Node::rewriteExpressions(const std::function<std::string(const std::string&
             }
         }
     }
+    for (const std::string& param : nodePathNames()) {
+        const std::string text = nodePathText(strings_.at(param));
+        if (text.empty()) {
+            continue;
+        }
+        const std::string rewritten = rewrite(text);
+        if (rewritten != text) {
+            const std::vector<PathSpan> spans = pathSpansIn(rewritten);
+            if (spans.size() == 1) {
+                setString(param, rewritten.substr(spans[0].begin, spans[0].end - spans[0].begin));
+            }
+        }
+    }
 }
 
 void Node::forEachExpression(const std::function<void(const std::string&)>& visit) const {
@@ -570,6 +597,12 @@ void Node::forEachExpression(const std::function<void(const std::string&)>& visi
             }
         }
     }
+    for (const std::string& param : nodePathNames()) {
+        const std::string text = nodePathText(strings_.at(param));
+        if (!text.empty()) {
+            visit(text);
+        }
+    }
 }
 
 void Node::rebuildReferences(bool notify) {
@@ -579,7 +612,15 @@ void Node::rebuildReferences(bool notify) {
     for (const Network* net = network_; net != nullptr && net->parent() != nullptr; net = net->parent()) {
         ++depth;
     }
-    const auto addSymbols = [this, depth](const KernelSpec& spec) {
+    // A place on the page moves with every subnet around the reader too: "parent", "../parent" and so on.
+    const auto addSubnetsAround = [this, depth] {
+        std::string up;
+        for (int level = 0; level < depth; ++level) {
+            referencedNodes_.insert(up + "parent");
+            up += "../";
+        }
+    };
+    const auto addSymbols = [this, depth, &addSubnetsAround](const KernelSpec& spec) {
         for (const std::string& symbol : spec.channels) {
             if (isPathSymbol(symbol)) {
                 WorldValue world = WorldValue::x;
@@ -587,12 +628,7 @@ void Node::rebuildReferences(bool notify) {
                 std::optional<ParamPath> path;
                 if (parseWorldSymbol(symbol, world, worldPath)) {
                     path = worldPath;
-                    // A place on the page moves with every subnet around the reader too: "parent", "../parent" and so on.
-                    std::string up;
-                    for (int level = 0; level < depth; ++level) {
-                        referencedNodes_.insert(up + "parent");
-                        up += "../";
-                    }
+                    addSubnetsAround();
                 } else {
                     path = parseParamPath(symbol);
                 }
@@ -625,6 +661,14 @@ void Node::rebuildReferences(bool notify) {
             referencedNodes_.insert("parent");
         }
     }
+    for (const std::string& name : nodePathParams_.get()) {
+        const std::optional<ParamPath> path = parseNodePath(strings_.at(name));
+        const std::string reference = path ? pathReference(*path, depth) : std::string();
+        if (!reference.empty()) {
+            referencedNodes_.insert(reference);
+            addSubnetsAround();
+        }
+    }
     std::set<std::string> read;
     readNodes(read);
     for (const std::string& name : read) {
@@ -638,7 +682,7 @@ void Node::setString(const std::string& name, const std::string& value) {
     if (it == strings_.end()) throw std::runtime_error("unknown string parameter '" + name + "' on " + typeName_);
     if (it->second == value) return;
     it->second = value;
-    if (isRampParam(name)) {
+    if (isRampParam(name) || isNodePathParam(name)) {
         rebuildReferences();
     }
     stringChanged(name);
