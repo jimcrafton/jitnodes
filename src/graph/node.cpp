@@ -303,15 +303,43 @@ std::shared_ptr<const std::vector<std::string>> internTags(std::vector<std::stri
     return shared;
 }
 
+// The shared list `tags` with `tag` added. Every node of a type adds the same tags in the same order when it is made, so the steps are kept.
+std::shared_ptr<const std::vector<std::string>> withTag(const std::shared_ptr<const std::vector<std::string>>& tags, const std::string& tag) {
+    struct Steps {
+        std::shared_ptr<const std::vector<std::string>> from;   // held, so its address stays its own
+        std::vector<std::pair<std::string, std::shared_ptr<const std::vector<std::string>>>> to;
+    };
+    constexpr std::size_t maxSteps = 4096;
+    static std::mutex mutex;
+    static std::unordered_map<const void*, Steps> known;
+    static std::size_t count = 0;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (count >= maxSteps) {
+        known.clear();
+        count = 0;
+    }
+    Steps& steps = known[tags.get()];
+    for (const auto& step : steps.to) {
+        if (step.first == tag) {
+            return step.second;
+        }
+    }
+    std::vector<std::string> more = tags ? *tags : std::vector<std::string>();
+    more.push_back(tag);
+    std::shared_ptr<const std::vector<std::string>> longer = internTags(std::move(more));
+    steps.from = tags;
+    steps.to.emplace_back(tag, longer);
+    ++count;
+    return longer;
+}
+
 }  // namespace
 
 void Node::tagParam(const std::string& name, const std::string& tag) {
     FloatParam& p = floatParam(name);
     const std::vector<std::string>& tags = p.tagList();
     if (!tag.empty() && std::find(tags.begin(), tags.end(), tag) == tags.end()) {
-        std::vector<std::string> more = tags;
-        more.push_back(tag);
-        p.tags = internTags(std::move(more));
+        p.tags = withTag(p.tags, tag);
     }
 }
 

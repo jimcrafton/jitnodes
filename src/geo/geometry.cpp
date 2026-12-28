@@ -47,7 +47,7 @@ void Geometry::checkStrings() const {
     for (AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
         for (const auto& [name, array] : attribMap(cls)) {
             if (array.type() != AttribType::string) continue;
-            const size_t tableSize = array.table().strings.size();
+            const size_t tableSize = array.table().size();
             const int32_t* ids = array.ints().data();
             for (size_t i = 0; i < array.size(); ++i)
                 if (ids[i] < 0 || static_cast<size_t>(ids[i]) >= tableSize)
@@ -130,8 +130,8 @@ std::vector<ShapeRange> Geometry::shapes() const {
         if (id != 0 && id == previous) {
             ++out.back().count;
         } else {
-            if (id < 0 || static_cast<size_t>(id) >= table.strings.size()) throw std::runtime_error("shape key id is outside its table");
-            out.push_back({static_cast<uint32_t>(i), 1, id == 0 ? std::string_view() : std::string_view(table.strings[static_cast<size_t>(id)])});
+            if (id < 0 || static_cast<size_t>(id) >= table.size()) throw std::runtime_error("shape key id is outside its table");
+            out.push_back({static_cast<uint32_t>(i), 1, id == 0 ? std::string_view() : std::string_view(table[static_cast<size_t>(id)])});
         }
         previous = id;
     }
@@ -165,9 +165,9 @@ void Geometry::checkShapes() const {
     int32_t previous = 0;
     for (size_t i = 0; i < primitives_.size(); ++i) {
         const int32_t id = ids[i];
-        if (id < 0 || static_cast<size_t>(id) >= table.strings.size()) throw std::runtime_error("shape key id is outside its table at primitive " + std::to_string(i));
+        if (id < 0 || static_cast<size_t>(id) >= table.size()) throw std::runtime_error("shape key id is outside its table at primitive " + std::to_string(i));
         if (id != 0 && id != previous && !seen.insert(id).second)
-            throw std::runtime_error("shape key '" + table.strings[static_cast<size_t>(id)] + "' comes back at primitive " + std::to_string(i));
+            throw std::runtime_error("shape key '" + table[static_cast<size_t>(id)] + "' comes back at primitive " + std::to_string(i));
         previous = id;
     }
 }
@@ -205,7 +205,7 @@ void Geometry::append(const Geometry& other) {
     for (const auto& [name, value] : other.detail_) detail_.try_emplace(name, value);
 }
 
-Geometry Geometry::concat(const std::vector<const Geometry*>& parts, ThreadPool* pool) {
+Geometry Geometry::concat(const std::vector<const Geometry*>& parts, ThreadPool* pool, MergedTables* tables) {
     Geometry out;
     size_t totalPoints = 0;
     size_t totalPrims = 0;
@@ -234,27 +234,60 @@ Geometry Geometry::concat(const std::vector<const Geometry*>& parts, ThreadPool*
         AttribArray* dst;
         size_t offset;
         const AttribArray* src;
-        std::vector<int32_t> remap;
+        MergedTables::Ids remap;
     };
     std::vector<Copy> copies;
-    auto addCopy = [&](AttribArray& dst, size_t offset, const AttribArray& src) {
+    MergedTables merged;
+    if (tables != nullptr) {
+        for (AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
+            for (auto& [name, array] : out.attribMap(cls)) {
+                const auto kept = tables->columns.find({cls, name});
+                if (array.type() != AttribType::string || kept == tables->columns.end()) continue;
+                size_t wanted = 0;
+                for (const Geometry* g : parts) {
+                    const AttribArray* part = g->findAttrib(cls, name);
+                    wanted += part != nullptr && part->type() == AttribType::string ? part->table().size() : 0;
+                }
+                if (kept->second.table->size() <= 2 * wanted) array.setTable(kept->second.table);
+                else tables->columns.erase(kept);
+            }
+        }
+    }
+    auto addCopy = [&](AttribClass cls, const std::string& name, size_t offset, const AttribArray& src) {
+        AttribArray& dst = out.attribMap(cls).at(name);
         Copy c{&dst, offset, &src, {}};
-        if (src.type() == AttribType::string) c.remap = dst.mergeTable(src);
+        if (src.type() == AttribType::string) {
+            MergedTables::Ids known;
+            if (tables != nullptr) {
+                known = merged.columns[{cls, name}].parts[src.tableHandle()];
+                const auto kept = tables->columns.find({cls, name});
+                if (!known && kept != tables->columns.end()) {
+                    const auto part = kept->second.parts.find(src.tableHandle());
+                    if (part != kept->second.parts.end()) known = part->second;
+                }
+            }
+            c.remap = known ? known : std::make_shared<const std::vector<int32_t>>(dst.mergeTable(src));
+            if (tables != nullptr) merged.columns[{cls, name}].parts[src.tableHandle()] = c.remap;
+        }
         copies.push_back(std::move(c));
     };
     size_t pointOffset = 0;
     size_t primOffset = 0;
     for (const Geometry* g : parts) {
-        for (const auto& [name, array] : g->pointAttribs_) addCopy(out.pointAttribs_.at(name), pointOffset, array);
-        for (const auto& [name, array] : g->primAttribs_) addCopy(out.primAttribs_.at(name), primOffset, array);
+        for (const auto& [name, array] : g->pointAttribs_) addCopy(AttribClass::point, name, pointOffset, array);
+        for (const auto& [name, array] : g->primAttribs_) addCopy(AttribClass::primitive, name, primOffset, array);
         for (const auto& [name, value] : g->detail_) out.detail_.try_emplace(name, value);
         pointOffset += g->pointCount_;
         primOffset += g->primitives_.size();
     }
+    if (tables != nullptr) {
+        for (auto& [column, held] : merged.columns) held.table = out.attribMap(column.first).at(column.second).tableHandle();
+        *tables = std::move(merged);
+    }
 
     auto run = [&](size_t i) {
         Copy& c = copies[i];
-        if (c.src->type() == AttribType::string) c.dst->copyIds(c.offset, *c.src, c.remap);
+        if (c.src->type() == AttribType::string) c.dst->copyIds(c.offset, *c.src, *c.remap);
         else c.dst->copyFrom(c.offset, *c.src);
     };
     if (pool && copies.size() > 1) pool->parallelFor(copies.size(), run);
@@ -270,7 +303,7 @@ size_t Geometry::memoryBytes() const {
             const AttribArray& a = entry.second;
             bytes += a.paddedSize() * sizeof(float);   // floats and ints are both four bytes
             if (a.type() == AttribType::string) {
-                for (const std::string& text : a.table().strings) bytes += text.capacity() + sizeof(std::string);
+                for (size_t i = 0; i < a.table().size(); ++i) bytes += a.table()[i].capacity() + sizeof(std::string);
             }
         }
     }

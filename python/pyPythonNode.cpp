@@ -590,7 +590,7 @@ void registerPythonNode(py::module_& module) {
             "The key of the shape a primitive belongs to ('' for an anonymous one).")
         .def("set_shape_key", [](MutableGeometry& self, size_t index, const std::string& key) { self.geometry().setShapeKey(index, key); },
             py::arg("index"), py::arg("key"), "Gives a primitive a shape key; the shapes are checked when the cook ends.")
-        .def("strings", [](MutableGeometry& self, AttribClass cls, const std::string& name) { return self.stringAttrib(cls, name).table().strings; },
+        .def("strings", [](MutableGeometry& self, AttribClass cls, const std::string& name) { return self.stringAttrib(cls, name).table().all(); },
             py::arg("attrib_class"), py::arg("name"), "The string table of a string attribute: element i of the ids is strings[ids[i]].")
         .def("string_values", [](MutableGeometry& self, AttribClass cls, const std::string& name) {
                 AttribArray& attrib = self.stringAttrib(cls, name);

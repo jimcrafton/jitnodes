@@ -425,7 +425,9 @@ redoes only the nodes the level's touch log (`Network::touchedSince`) names sinc
 edit logs a touch: a value, adding, removing and wiring a node, and a change inside a subnet, which the child network
 logs again in its parent as a touch of the subnet node (`noteTouched`; not during a cook). A removed id leaves the
 snapshot (`SnapshotNodes::erase`). If the result does not count the network's nodes, the snapshot walks every node
-instead. At 2000 subnets in one level, a step after an add takes 0.03 ms and keeps about 13 KB (475 KB before).
+instead. `Network::rewiredAt` is the touch revision of the last change of the nodes or wires, so a watermark tells a rewiring
+from an edit of values. `Network::takeContents` moves everything a top network holds into another, nodes and ids as they are,
+and leaves the first empty: handing a graph over costs no copy, and a snapshot of it stays valid for its new owner. At 2000 subnets in one level, a step after an add takes 0.03 ms and keeps about 13 KB (475 KB before).
 A node's state in a snapshot is `Node::clone`, which keeps no child graph: a subnet's clone has no child network at all
 (`SubnetNode` makes it when the node is attached or its child is first edited).
 

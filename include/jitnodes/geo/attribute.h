@@ -24,24 +24,54 @@ inline bool isIntegerStorage(AttribType t) { return t != AttribType::float32; }
 // Ids stay exact as the float a kernel converts them to.
 constexpr size_t maxStrings = (size_t{1} << 24) - 1;
 
-// Id 0 is always the empty string.
-struct StringTable {
-    std::vector<std::string> strings{std::string()};
-    std::unordered_map<std::string, int32_t> index{{std::string(), 0}};
+// Id 0 is always the empty string. A big table that is copied to be added to is not copied: the copy stands on it and holds what is added.
+class StringTable {
+public:
+    StringTable() : strings_{std::string()}, index_{{std::string(), 0}} {}
+
+    size_t size() const { return first_ + strings_.size(); }
+    const std::string& operator[](size_t id) const { return id < first_ ? (*base_)[id] : strings_[id - first_]; }
+    // Every string, by id.
+    std::vector<std::string> all() const {
+        std::vector<std::string> out = base_ ? base_->all() : std::vector<std::string>();
+        out.insert(out.end(), strings_.begin(), strings_.end());
+        return out;
+    }
 
     int32_t find(const std::string& text) const {
-        auto it = index.find(text);
-        return it == index.end() ? -1 : it->second;
+        for (const StringTable* table = this; table != nullptr; table = table->base_.get()) {
+            const auto it = table->index_.find(text);
+            if (it != table->index_.end()) return it->second;
+        }
+        return -1;
     }
     int32_t add(const std::string& text) {
-        auto it = index.find(text);
-        if (it != index.end()) return it->second;
-        if (strings.size() >= maxStrings) throw std::runtime_error("string table is full");
-        const int32_t id = static_cast<int32_t>(strings.size());
-        strings.push_back(text);
-        index.emplace(text, id);
+        const int32_t known = find(text);
+        if (known >= 0) return known;
+        if (size() >= maxStrings) throw std::runtime_error("string table is full");
+        const int32_t id = static_cast<int32_t>(size());
+        strings_.push_back(text);
+        index_.emplace(text, id);
         return id;
     }
+
+    // A table with the same ids that can be added to while `table` stays as it is.
+    static std::shared_ptr<StringTable> copyOf(const std::shared_ptr<const StringTable>& table) {
+        constexpr size_t smallCopy = 256, share = 8;   // copied when it has at most so many of its own, or that part of all
+        if (table->strings_.size() <= smallCopy || table->strings_.size() <= table->size() / share) return std::make_shared<StringTable>(*table);
+        auto copy = std::make_shared<StringTable>();
+        copy->strings_.clear();
+        copy->index_.clear();
+        copy->base_ = table;
+        copy->first_ = table->size();
+        return copy;
+    }
+
+private:
+    std::shared_ptr<const StringTable> base_;
+    size_t first_ = 0;   // how many strings base_ has
+    std::vector<std::string> strings_;
+    std::unordered_map<std::string, int32_t> index_;
 };
 
 // Copying an AttribArray shares its storage; the first non-const access of a shared array clones it. A string table is shared the same way
@@ -111,8 +141,8 @@ public:
     const std::string& stringAt(size_t i) const {
         const int32_t id = ints()[i];
         const StringTable& t = table();
-        if (id < 0 || static_cast<size_t>(id) >= t.strings.size()) throw std::runtime_error("string attribute id is outside its table");
-        return t.strings[static_cast<size_t>(id)];
+        if (id < 0 || static_cast<size_t>(id) >= t.size()) throw std::runtime_error("string attribute id is outside its table");
+        return t[static_cast<size_t>(id)];
     }
     // The id of text, added to the table when missing.
     int32_t intern(const std::string& text) {
@@ -128,10 +158,10 @@ public:
         requireType(AttribType::string);
         src.requireType(AttribType::string);
         if (table_ == src.table_) return {};
-        std::vector<int32_t> remap(src.table_->strings.size());
+        std::vector<int32_t> remap(src.table_->size());
         bool identity = true;
         for (size_t i = 0; i < remap.size(); ++i) {
-            const std::string& text = src.table_->strings[i];
+            const std::string& text = (*src.table_)[i];
             int32_t id = table_->find(text);
             if (id < 0) id = mutableTable().add(text);
             remap[i] = id;
@@ -182,7 +212,7 @@ private:
     }
 
     StringTable& mutableTable() {
-        if (table_.use_count() > 1) table_ = std::make_shared<const StringTable>(*table_);
+        if (table_.use_count() > 1) table_ = StringTable::copyOf(table_);
         return const_cast<StringTable&>(*table_);
     }
 

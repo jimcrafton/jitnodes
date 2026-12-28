@@ -90,7 +90,7 @@ void registerGeometryArrays(py::module_& core) {
             if (attrib.type() != AttribType::string) {
                 throw py::type_error("'" + name + "' is not a string attribute");
             }
-            return attrib.table().strings;
+            return attrib.table().all();
         }, py::arg("attrib_class"), py::arg("name"), "The string table of a string attribute: element i of the array is strings[ids[i]].")
         .def("string_values", [](const GeometryPtr& self, AttribClass attribClass, const std::string& name) {
             const AttribArray& attrib = requireAttrib(*self, attribClass, name);
@@ -100,7 +100,7 @@ void registerGeometryArrays(py::module_& core) {
             std::vector<std::string> values;
             values.reserve(attrib.size());
             const int32_t* ids = attrib.ints().data();
-            const std::vector<std::string>& table = attrib.table().strings;
+            const StringTable& table = attrib.table();
             for (size_t i = 0; i < attrib.size(); ++i) {
                 if (ids[i] < 0 || static_cast<size_t>(ids[i]) >= table.size()) {
                     throw std::runtime_error("string attribute id is outside its table");

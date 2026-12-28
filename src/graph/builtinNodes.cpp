@@ -255,8 +255,11 @@ public:
         std::vector<const Geometry*> parts;
         parts.reserve(in.size());
         for (const auto& g : in) parts.push_back(g.get());
-        return std::make_shared<Geometry>(Geometry::concat(parts, ctx.pool));
+        return std::make_shared<Geometry>(Geometry::concat(parts, ctx.pool, &tables_));
     }
+
+private:
+    MergedTables tables_;
 };
 
 // Sums the x channel of its inputs point by point and keeps the rest of the first input; the audio program compiler fuses it with its

@@ -113,7 +113,7 @@ public:
         if (s == nullptr || s->type() != AttribType::string) throw std::runtime_error("groupByString: '" + getString("attrib") + "' is not a string attribute");
 
         const std::string& text = getString("text");
-        const std::vector<std::string>& strings = s->table().strings;
+        const StringTable& strings = s->table();
         std::vector<int32_t> hit(strings.size());
         for (size_t k = 0; k < strings.size(); ++k) {
             const std::string& t = strings[k];

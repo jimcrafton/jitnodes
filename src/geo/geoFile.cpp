@@ -39,8 +39,8 @@ size_t alignUp(size_t n) { return (n + alignment - 1) & ~(alignment - 1); }
 // One table of the stringTables section: u32 attribute index, u32 count, u32 offsets[count + 1], the text, padded to 4 bytes.
 size_t tableBytes(const StringTable& table) {
     size_t text = 0;
-    for (const std::string& s : table.strings) text += s.size();
-    return (8 + 4 * (table.strings.size() + 1) + text + 3) & ~size_t{3};
+    for (size_t i = 0; i < table.size(); ++i) text += table[i].size();
+    return (8 + 4 * (table.size() + 1) + text + 3) & ~size_t{3};
 }
 
 template <class T>
@@ -95,8 +95,8 @@ std::vector<uint8_t> saveGeometry(const Geometry& geo) {
     for (AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
         for (const auto& [name, array] : geo.attribs(cls)) {
             if (array.type() == AttribType::string) {
-                for (const std::string& s : array.table().strings)
-                    if (!isValidUtf8(s)) throw std::runtime_error("string attribute '" + name + "' holds text that is not valid UTF-8");
+                for (size_t i = 0; i < array.table().size(); ++i)
+                    if (!isValidUtf8(array.table()[i])) throw std::runtime_error("string attribute '" + name + "' holds text that is not valid UTF-8");
                 stringDir.push_back(dir.size());
                 tablesSize += tableBytes(array.table());
             }
@@ -203,15 +203,15 @@ std::vector<uint8_t> saveGeometry(const Geometry& geo) {
         for (size_t index : stringDir) {
             const StringTable& table = dir[index].array->table();
             put<uint32_t>(out, at, static_cast<uint32_t>(index));
-            put<uint32_t>(out, at + 4, static_cast<uint32_t>(table.strings.size()));
-            const size_t tableText = at + 8 + 4 * (table.strings.size() + 1);
+            put<uint32_t>(out, at + 4, static_cast<uint32_t>(table.size()));
+            const size_t tableText = at + 8 + 4 * (table.size() + 1);
             uint32_t used = 0;
-            for (size_t i = 0; i < table.strings.size(); ++i) {
+            for (size_t i = 0; i < table.size(); ++i) {
                 put<uint32_t>(out, at + 8 + 4 * i, used);
-                std::memcpy(out.data() + tableText + used, table.strings[i].data(), table.strings[i].size());
-                used += static_cast<uint32_t>(table.strings[i].size());
+                std::memcpy(out.data() + tableText + used, table[i].data(), table[i].size());
+                used += static_cast<uint32_t>(table[i].size());
             }
-            put<uint32_t>(out, at + 8 + 4 * table.strings.size(), used);
+            put<uint32_t>(out, at + 8 + 4 * table.size(), used);
             at += tableBytes(table);
         }
     }
@@ -342,9 +342,6 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
             if (offsetBytes > ts.size - at - 8) bad("string table larger than its section");
             const size_t base = at + 8, tableText = base + offsetBytes, textLimit = ts.size - tableText;
             auto table = std::make_shared<StringTable>();
-            table->strings.clear();
-            table->index.clear();
-            table->strings.reserve(count);
             uint32_t from = 0;
             for (uint32_t i = 0; i < count; ++i) {
                 const uint32_t start = ts.get<uint32_t>(base + 4 * static_cast<size_t>(i));
@@ -353,8 +350,7 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
                 const std::string_view text(reinterpret_cast<const char*>(ts.data + tableText + start), end - start);
                 if (i == 0 && !text.empty()) bad("first string is not empty");
                 if (!isValidUtf8(text)) bad("string is not valid UTF-8");
-                if (!table->index.emplace(std::string(text), static_cast<int32_t>(i)).second) bad("duplicate string");
-                table->strings.emplace_back(text);
+                if (table->add(std::string(text)) != static_cast<int32_t>(i)) bad("duplicate string");
                 from = end;
             }
             at = (tableText + from + 3) & ~size_t{3};
@@ -388,7 +384,7 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
         AttribArray& array = geo.attrib(a.cls, std::string(a.name), a.type);
         if (a.count) std::memcpy(array.data(), sections[payload].data + a.offset, static_cast<size_t>(a.count) * 4);
         if (a.type != AttribType::string) continue;
-        const size_t idCount = tables[i]->strings.size();
+        const size_t idCount = tables[i]->size();
         for (size_t k = 0; k < a.count; ++k)
             if (array.ints()[k] < 0 || static_cast<size_t>(array.ints()[k]) >= idCount) bad("string id outside its table");
         array.setTable(std::move(tables[i]));

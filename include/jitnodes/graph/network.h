@@ -203,6 +203,10 @@ public:
     // Used when restoring saved graphs so node ids stay stable. Throws if the id is invalid or taken.
     NodeId addNodeWithId(NodeId id, const std::string& typeName, const std::string& name);
     void clear();  // removes every node; the kernel cache and thread pool are kept
+    // Replaces everything here with the nodes, wires, display nodes and animation layers of `from`, which is left empty: ids and uids stay and
+    // no node is copied. The time and frame rate of this network stay. Both must be top networks (not a subnet's) and not cooking.
+    // @scriptable ignore=true
+    void takeContents(Network& from);
     std::vector<NodeId> nodeIds() const;
     size_t nodeCount() const { return slots_.size(); }
     // Changes whenever a node is added, removed or replaced or an input is wired or unwired in this network (not its subnets), and never
@@ -273,6 +277,9 @@ public:
     // Adds the ids of the nodes touched after `watermark` to `out`; false when the log no longer reaches back that far (look at everything).
     // @scriptable ignore=true
     bool touchedSince(std::uint64_t watermark, std::vector<NodeId>& out) const;
+    // The touch revision of the last change of the topology (see topologyRevision), so a watermark tells whether nodes or wires changed since.
+    // @scriptable ignore=true
+    std::uint64_t rewiredAt() const { return rewiredAt_; }
     // The nodes with an input wired to `id` (one entry per wired input), in no particular order.
     const std::vector<NodeId>& consumersOf(NodeId id) const {
         static const std::vector<NodeId> none;
@@ -591,6 +598,7 @@ private:
     NodeId nextId_ = 1;
     uint32_t nextUid_ = 1;   // only the root's is used
     std::uint64_t topologyRevision_ = 0;
+    std::uint64_t rewiredAt_ = 0;
     // Holds at least the newest maxTouchLog touches and at most twice that (trimmed in halves). A vector: a deque of these 16 byte entries
     // allocates each one apart on MSVC.
     static constexpr size_t maxTouchLog = 8192;

@@ -40,10 +40,10 @@ Two layers, on purpose:
      binds only its const methods. Before this was added, a script calling `geometry.resize_points(3)` changed the cached
      result and the next `cook` returned the corrupted geometry; a test now checks that no mutator exists.
    * `// @scriptable ignore=true` on the internal types `AudioStep`, `ThreadPool`, `AttribArray`, `Primitive`, `ShapeRange`,
-     `CookContext`, `NodeStats`, `PointKernel`, `NodeWriter`, `NodeReader`, `RestoreStats` and `KernelCompiler`. Every method that
+     `MergedTables`, `CookContext`, `NodeStats`, `PointKernel`, `NodeWriter`, `NodeReader`, `RestoreStats` and `KernelCompiler`. Every method that
      names one of them is left out of Python automatically.
    * `ignore=true` on `Geometry::pointAttrib/findPointAttrib/x/y` (raw pointers to point data; they will become NumPy views),
-     `Network::replaceNode`, `Network::touchedSince`, and the two members added for the bindings (`lifetime`, `generation`).
+     `Network::replaceNode`, `Network::touchedSince`, `Network::rewiredAt`, `Network::takeContents`, and the two members added for the bindings (`lifetime`, `generation`).
    * `// @scriptable release_gil` on `Network::cook`, `cookDisplay` and `freezeNode`.
 2. **Generation.** scriptgen runs over `include/jitnodes` with `-std=c++20 --strict` at build time. The result is one `.cpp`
    (`registerJitnodesScripting(py::module_&)`) and a type-stub file `_core.pyi`. Names are snake_case (`setFloat` is

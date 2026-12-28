@@ -21,6 +21,18 @@ namespace jitnodes {
 // @scriptable
 enum class PrimKind : uint8_t { polyline, cubic };
 
+// What Geometry::concat made of the string tables of its parts, for the next merge. A table keeps the strings of parts that are gone until they
+// are more than half of it.
+// @scriptable ignore=true
+struct MergedTables {
+    using Ids = std::shared_ptr<const std::vector<int32_t>>;   // AttribArray::mergeTable's result
+    struct Column {
+        std::shared_ptr<const StringTable> table;
+        std::map<std::shared_ptr<const StringTable>, Ids> parts;
+    };
+    std::map<std::pair<AttribClass, std::string>, Column> columns;
+};
+
 // @scriptable ignore=true
 struct Primitive {
     uint32_t start = 0;
@@ -148,8 +160,9 @@ public:
     // Appends points, primitives and attributes of other; attributes missing on either side are zero filled.
     void append(const Geometry& other);
 
-    // Merges any number of geometries with one allocation per attribute; the copies run on the pool when given.
-    static Geometry concat(const std::vector<const Geometry*>& parts, ThreadPool* pool = nullptr);
+    // Merges any number of geometries with one allocation per attribute; the copies run on the pool when given. `tables`, kept from one merge
+    // to the next of much the same parts, spares merging the string tables of the parts that are as they were.
+    static Geometry concat(const std::vector<const Geometry*>& parts, ThreadPool* pool = nullptr, MergedTables* tables = nullptr);
 
 private:
     std::map<std::string, AttribArray>& attribMap(AttribClass cls) { return cls == AttribClass::point ? pointAttribs_ : primAttribs_; }

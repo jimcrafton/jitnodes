@@ -87,6 +87,65 @@ TEST(geometryAppendMergesAttribs) {
     CHECK(a.primitives().size() == 1 && a.primitives()[0].start == 3);
 }
 
+TEST(aNetworkTakesTheContentsOfAnother) {
+    Network from, to;
+    const NodeId circle = from.addNode("circle", "dot");
+    from.node(circle).setFloat("radius", 3.0f);
+    const NodeId subnet = from.addNode("subnet", "box");
+    Network& inner = *from.node(subnet).childNetwork();
+    const NodeId input = inner.addNode("subnetInput"), xform = inner.addNode("transform", "move");
+    inner.connect(input, xform);
+    inner.setDisplayNode(xform);
+    inner.node(xform).setExpression("tx", "ch(\"../../dot/radius\") * 2");
+    from.connect(circle, subnet);
+    from.setDisplayNode(subnet);
+    const std::uint32_t layer = from.addAnimLayer("Walk");
+    const std::string text = saveNetwork(from);
+    const GeometryHandle drawn = from.cook(subnet);
+    const std::uint32_t uid = from.node(circle).uid();
+
+    to.addNode("circle", "old");
+    const std::uint64_t mark = to.touchRevision();
+    to.takeContents(from);
+    CHECK(from.nodeCount() == 0 && from.findNode("dot") == invalidNodeId);
+    CHECK(saveNetwork(to) == text);
+    CHECK(to.findNode("old") == invalidNodeId && to.findNode("dot") == circle);
+    CHECK(to.node(circle).uid() == uid);
+    CHECK(to.node(subnet).childNetwork() == &inner && inner.parent() == &to);
+    CHECK(to.findAnimLayer(layer) != nullptr && from.findAnimLayer(layer) == nullptr);
+    std::vector<NodeId> touched;
+    CHECK(!to.touchedSince(mark, touched));
+    CHECK(sameGeometry(*to.cook(subnet), *drawn));
+
+    // Edits, expressions and new nodes go on in the network that took it.
+    to.node(circle).setFloat("radius", 5.0f);
+    CHECK(!sameGeometry(*to.cook(subnet), *drawn));
+    const NodeId added = to.addNode("circle");
+    CHECK(added > subnet && to.node(added).uid() != uid);
+    from.addNode("circle", "dot");
+    CHECK(from.nodeCount() == 1);
+
+    bool refused = false;
+    try {
+        inner.takeContents(from);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+TEST(aWatermarkTellsRewiringFromEdits) {
+    Network net;
+    const NodeId circle = net.addNode("circle"), xform = net.addNode("transform");
+    std::uint64_t mark = net.touchRevision();
+    CHECK(net.rewiredAt() <= mark);
+    net.node(circle).setFloat("radius", 9.0f);
+    CHECK(net.touchRevision() > mark && net.rewiredAt() <= mark);
+    mark = net.touchRevision();
+    net.connect(circle, xform);
+    CHECK(net.rewiredAt() > mark);
+}
+
 // One two-point primitive per entry; an empty key is an anonymous primitive.
 static Geometry keyedLines(const std::vector<std::string>& keys) {
     Geometry g;
@@ -7709,9 +7768,48 @@ std::vector<std::string> labelsOf(const Geometry& g) {
 
 }  // namespace
 
+TEST(aMergeKeepsTheStringTablesOfPartsThatStayed) {
+    const auto lines = [](const std::string& prefix, int count) {
+        std::vector<std::string> keys;
+        for (int i = 0; i < count; ++i) keys.push_back(prefix + std::to_string(i));
+        return keyedLines(keys);
+    };
+    const auto keysOf = [](const Geometry& g) {
+        std::vector<std::string> keys;
+        for (size_t i = 0; i < g.primitiveCount(); ++i) keys.push_back(g.shapeKey(i));
+        return keys;
+    };
+    const auto table = [](const Geometry& g) { return g.findAttrib(AttribClass::primitive, shapeKeyAttrib)->tableHandle(); };
+    const Geometry a = lines("a", 400), b = lines("b", 400);
+    Geometry c = lines("c", 3);
+    MergedTables kept;
+    const Geometry first = Geometry::concat({&a, &b, &c}, nullptr, &kept);
+    CHECK(keysOf(first) == keysOf(Geometry::concat({&a, &b, &c})));
+
+    // Another part with the same keys: the merged table is the one there was.
+    c = lines("c", 3);
+    const Geometry second = Geometry::concat({&a, &b, &c}, nullptr, &kept);
+    CHECK(table(second) == table(first) && keysOf(second) == keysOf(first));
+
+    // New keys, another order and a part twice: the first table is left as it was.
+    const size_t before = table(first)->size();
+    c = lines("d", 5);
+    const Geometry third = Geometry::concat({&b, &c, &a}, nullptr, &kept);
+    CHECK(keysOf(third) == keysOf(Geometry::concat({&b, &c, &a})));
+    CHECK(table(first)->size() == before && table(third)->size() == before + 5);
+    CHECK(keysOf(first).back() == "c2");
+    const std::vector<std::string> all = table(third)->all();
+    CHECK(all.size() == before + 5 && all.back() == "d4" && table(third)->find("d4") == static_cast<int32_t>(before + 4));
+
+    // Strings of parts that are gone do not pile up.
+    const Geometry small = Geometry::concat({&c, &c}, nullptr, &kept);
+    CHECK(table(small)->size() == 6);
+    CHECK(kept.columns.size() == 1 && kept.columns.begin()->second.parts.size() == 1);
+}
+
 TEST(stringAttributeTablesCopyOnWriteAndStartWithTheEmptyString) {
     AttribArray a(AttribType::string);
-    CHECK(a.table().strings.size() == 1 && a.table().strings[0].empty());
+    CHECK(a.table().size() == 1 && a.table()[0].empty());
     CHECK(a.intern("") == 0);
     const int32_t tree = a.intern("tree");
     CHECK(tree == 1 && a.intern("tree") == tree);
@@ -7721,7 +7819,7 @@ TEST(stringAttributeTablesCopyOnWriteAndStartWithTheEmptyString) {
     AttribArray b = a;
     CHECK(b.tableHandle() == a.tableHandle());
     CHECK(b.intern("rock") == 2);
-    CHECK(a.table().strings.size() == 2 && b.table().strings.size() == 3);
+    CHECK(a.table().size() == 2 && b.table().size() == 3);
     CHECK(a.stringAt(0) == "tree" && a.stringAt(1).empty());
     a.ints()[2] = 9;
     bool threw = false;
@@ -7758,7 +7856,7 @@ TEST(stringAttributesKeepTheirTextWhenGeometriesAreMerged) {
     merged.checkStrings();
     const std::vector<std::string> expected = {"tree", "rock", "", "tree", "", "", "rock", "bush", "tree", "bush", "moss", "tree", "rock", "", "tree"};
     CHECK(labelsOf(merged) == expected);
-    CHECK(a.findAttrib(AttribClass::point, "label")->table().strings.size() == 3);
+    CHECK(a.findAttrib(AttribClass::point, "label")->table().size() == 3);
 
     const Geometry serial = Geometry::concat({&a, &plain, &b, &a}, nullptr);
     CHECK(sameGeometry(merged, serial));
@@ -7973,7 +8071,7 @@ bool sameTables(const Geometry& a, const Geometry& b) {
         for (const auto& [name, array] : a.attribs(cls)) {
             if (array.type() != AttribType::string) continue;
             const AttribArray* other = b.findAttrib(cls, name);
-            if (other == nullptr || other->table().strings != array.table().strings) return false;
+            if (other == nullptr || other->table().all() != array.table().all()) return false;
         }
     }
     return true;
@@ -8131,7 +8229,7 @@ TEST(stringNodesCreateSetAndGroupAttributes) {
     const auto created = cookNodeOn("attribCreate", {{"name", "tag"}, {"type", "string"}, {"text", "wood"}}, input);
     created->checkStrings();
     CHECK(textsOf(*created, AttribClass::point, "tag") == std::vector<std::string>(5, "wood"));
-    CHECK(created->findAttrib(AttribClass::point, "tag")->table().strings == std::vector<std::string>({"", "wood"}));
+    CHECK(created->findAttrib(AttribClass::point, "tag")->table().all() == std::vector<std::string>({"", "wood"}));
 
     const auto named = cookNodeOn("attribString", {{"name", "type"}, {"source", "ints"}, {"from", "kind"}, {"names", "rock, tree ,bush"}}, input);
     named->checkStrings();

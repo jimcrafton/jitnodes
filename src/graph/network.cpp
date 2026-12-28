@@ -188,10 +188,11 @@ std::unordered_set<NodeId> Network::dependentsOf(const std::vector<NodeId>& from
 void Network::bumpTopology(NodeId affected) {
     static std::atomic<std::uint64_t> counter{0};
     topologyRevision_ = ++counter;
+    rewiredAt_ = Node::freshRevision();
     if (affected != invalidNodeId) {
-        noteTouched(affected, Node::freshRevision());
+        noteTouched(affected, rewiredAt_);
     } else if (parent_ != nullptr && !root().cooking_) {
-        parent_->noteTouched(owner_, Node::freshRevision());
+        parent_->noteTouched(owner_, rewiredAt_);
     }
 }
 
@@ -252,6 +253,41 @@ void Network::clear() {
     }
 }
 
+void Network::takeContents(Network& from) {
+    if (&from == this || parent_ != nullptr || from.parent_ != nullptr) {
+        throw std::runtime_error("only a top network can take the contents of another top network");
+    }
+    if (cooking_ || from.cooking_) {
+        throw std::runtime_error("a network that is cooking cannot be moved");
+    }
+    clear();
+    std::swap(slots_, from.slots_);
+    std::swap(anchors_, from.anchors_);
+    std::swap(consumers_, from.consumers_);
+    std::swap(referrers_, from.referrers_);
+    std::swap(outward_, from.outward_);
+    std::swap(names_, from.names_);
+    std::swap(suffixHint_, from.suffixHint_);
+    std::swap(animLayers_, from.animLayers_);
+    std::swap(nextAnimLayerId_, from.nextAnimLayerId_);
+    std::swap(activeAnimLayer_, from.activeAnimLayer_);
+    std::swap(nextId_, from.nextId_);
+    std::swap(nextUid_, from.nextUid_);
+    std::swap(displayNode_, from.displayNode_);
+    std::swap(imageDisplayNode_, from.imageDisplayNode_);
+    for (auto& entry : slots_) {
+        entry.second.node->network_ = this;
+    }
+    for (auto& entry : slots_) {
+        entry.second.node->onAttached(*this);
+    }
+    from.clear();
+    invalidateTimeCache();
+    bumpTopology();
+    touchLog_.clear();
+    touchedFloor_ = Node::freshRevision();
+}
+
 std::string Network::keyPrefix() const {
     if (!parent_) return {};
     return parent_->keyPrefix() + parent_->node(owner_).uidText() + "/";
@@ -269,6 +305,7 @@ std::string CookContext::shapeKey(std::string_view local) const {
 
 std::vector<NodeId> Network::nodeIds() const {
     std::vector<NodeId> ids;
+    ids.reserve(slots_.size());
     for (const auto& entry : slots_) ids.push_back(entry.first);
     return ids;
 }
