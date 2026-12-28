@@ -400,9 +400,16 @@ public:
     // @scriptable ignore=true
     virtual bool hasSameStateAs(const Node& other) const;
     // About how many bytes the state of this clone takes (copyStateFrom's, not what is cooked), without the geometry `other` (null: none)
-    // holds too. A node type's own fields are not counted.
+    // holds too. Of a node type's own fields only what ownStateBytes says is counted.
     // @scriptable ignore=true
     std::size_t stateBytes(const Node* other) const;
+    // What a node type that keeps something large by handle (a picture) adds to that: the part of it that `other`, a node of the same type or
+    // null, does not hold too.
+    // @scriptable ignore=true
+    virtual std::size_t ownStateBytes(const Node* other) const {
+        (void)other;
+        return 0;
+    }
 
     // A `transform` node's offset: a matrix applied after its own values, so what it does to a point is offset x values. It lets the values
     // be zeroed while the result stays where it is. It is never keyed or driven by an expression; it is saved, undone and copied with the

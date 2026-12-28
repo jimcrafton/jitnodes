@@ -433,7 +433,7 @@ A node's inputs are `SnapshotInputs`: one list up to 64 inputs, blocks of 64 tha
 input of a merge copies one block (and the list of blocks). Adding or removing an input in the middle moves the ones after it, and their
 blocks are new. `sameGraph` and `restoreSnapshot` skip blocks both snapshots hold; the restore does so unless a node was rebuilt.
 `unsharedBytes(snapshot, other)` is about what `snapshot` keeps in memory that `other` does not: an undo step costs that for its
-"before" against its "after".
+"before" against its "after". A node type that holds large shared data in fields of its own counts it in `Node::ownStateBytes(other)`.
 A node's state in a snapshot is `Node::clone`, which keeps no child graph: a subnet's clone has no child network at all
 (`SubnetNode` makes it when the node is attached or its child is first edited).
 

@@ -901,7 +901,7 @@ std::size_t Node::stateBytes(const Node* other) const {
         const bool held = other != nullptr && other->hasGeometryParam(name);
         bytes += unsharedGeometryBytes(geometry, held ? other->geometryParam(name) : nullptr);
     }
-    return bytes;
+    return bytes + ownStateBytes(other);
 }
 
 std::unique_ptr<Node> Node::clone() const {

@@ -3661,6 +3661,28 @@ TEST(aSnapshotsMeasureLeavesOutTheGeometryItShares) {
     CHECK(cost > 50000 * sizeof(float) && cost < 60000 * sizeof(float));
 }
 
+class HoldsALargeThing : public Node {
+public:
+    HoldsALargeThing() : Node("testHoldsALargeThing", 0) {}
+    GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>&) override { return nullptr; }
+    std::shared_ptr<const std::string> thing;
+    std::size_t ownStateBytes(const Node* other) const override {
+        const auto* same = dynamic_cast<const HoldsALargeThing*>(other);
+        return thing == nullptr || (same != nullptr && same->thing == thing) ? 0 : thing->size();
+    }
+};
+
+TEST(aNodesMeasureCountsWhatItsTypeHoldsUnlessShared) {
+    HoldsALargeThing a, b;
+    const std::size_t empty = a.stateBytes(nullptr);
+    a.thing = std::make_shared<const std::string>(100000, 'x');
+    b.thing = a.thing;
+    CHECK(a.stateBytes(nullptr) == empty + 100000);
+    CHECK(a.stateBytes(&b) < 1000);
+    b.thing = nullptr;
+    CHECK(a.stateBytes(&b) >= 100000);
+}
+
 TEST(anEditDeepInsideNestedSubnetsReachesTheIncrementalSnapshotAndItsUndo) {
     Network net;
     const NodeId outer = net.addNode("subnet", "outer");
