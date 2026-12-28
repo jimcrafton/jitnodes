@@ -3565,6 +3565,102 @@ TEST(aSnapshotKeepsTheChildSnapshotsAndBlocksOfUnchangedSubnets) {
     CHECK(sameGraph(snapshotNetwork(net), before));
 }
 
+TEST(aSnapshotSharesTheBlocksOfAMergesInputsThatDidNotChange) {
+    constexpr int kInputs = 3000;
+    Network net;
+    const NodeId merge = net.addNode("merge", "all");
+    std::vector<NodeId> parts;
+    for (int i = 0; i < kInputs; ++i) {
+        parts.push_back(net.addNode("null"));
+        net.connect(parts.back(), merge, i);
+    }
+    const auto inputsOf = [&](const GraphSnapshot& s) -> const SnapshotInputs& { return s.nodes.at(merge).meta->inputs; };
+    const auto unsharedBlocks = [&](const GraphSnapshot& a, const GraphSnapshot& b) {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < inputsOf(b).size(); i += SnapshotInputs::kBlock) {
+            count += inputsOf(b).sharesBlockWith(inputsOf(a), i) ? 0 : 1;
+        }
+        return count;
+    };
+    const GraphSnapshot base = snapshotNetwork(net);
+    CHECK(inputsOf(base).size() >= static_cast<std::size_t>(kInputs));
+    CHECK(inputsOf(base)[1700] == parts[1700]);
+
+    net.connect(parts[0], merge, 1700);   // one input
+    const GraphSnapshot changed = snapshotNetwork(net, &base);
+    CHECK(unsharedBlocks(base, changed) == 1);
+    CHECK(!sameGraph(base, changed));
+    CHECK(sameGraph(changed, snapshotNetwork(net)));   // equal without a block in common
+
+    const NodeId added = net.addNode("null", "added");   // a new part at the end
+    net.connect(added, merge, kInputs);
+    const GraphSnapshot grown = snapshotNetwork(net, &changed);
+    CHECK(unsharedBlocks(changed, grown) <= 2);
+    CHECK(unsharedBytes(changed, &grown) < 40000);
+    CHECK(unsharedBytes(changed) > 20 * unsharedBytes(changed, &grown));
+
+    net.removeNode(parts[1000]);
+    const GraphSnapshot removed = snapshotNetwork(net, &grown);
+
+    const RestoreStats back = restoreSnapshot(net, grown, &removed);
+    CHECK(back.added == 1);
+    CHECK(sameGraph(snapshotNetwork(net), grown));
+    const RestoreStats shrunk = restoreSnapshot(net, changed, &grown);
+    CHECK(shrunk.removed == 1);
+    CHECK(sameGraph(snapshotNetwork(net), changed));
+    const RestoreStats one = restoreSnapshot(net, base, &changed);
+    CHECK(one.rewired == 1);
+    CHECK(sameGraph(snapshotNetwork(net), base));
+    CHECK(net.inputOf(merge, 1700) == parts[1700]);
+    restoreSnapshot(net, changed, &base);
+    restoreSnapshot(net, grown, &changed);
+    CHECK(sameGraph(snapshotNetwork(net), grown));
+    restoreSnapshot(net, removed, &grown);
+    CHECK(sameGraph(snapshotNetwork(net), removed));
+    restoreSnapshot(net, base, &removed);   // several steps at once
+    CHECK(sameGraph(snapshotNetwork(net), base));
+}
+
+TEST(aRebuiltNodeGetsItsWiresBackThoughTheMergesInputsAreShared) {
+    Network net;
+    const NodeId merge = net.addNode("merge", "all");
+    std::vector<NodeId> parts;
+    for (int i = 0; i < 200; ++i) {
+        parts.push_back(net.addNode("null"));
+        net.connect(parts.back(), merge, i);
+    }
+    const GraphSnapshot base = snapshotNetwork(net);
+    net.renameNode(parts[50], "other");
+    const GraphSnapshot renamed = snapshotNetwork(net, &base);
+    CHECK(renamed.nodes.at(merge).meta == base.nodes.at(merge).meta);
+    restoreSnapshot(net, base, &renamed);
+    CHECK(net.inputOf(merge, 50) == parts[50]);
+    CHECK(sameGraph(snapshotNetwork(net), base));
+}
+
+TEST(aSnapshotsMeasureLeavesOutTheGeometryItShares) {
+    Network net;
+    const NodeId src = net.addNode("geometry", "src");
+    auto big = std::make_shared<Geometry>();
+    big->resizePoints(50000);
+    net.node(src).setGeometryParam("geometry", big);
+    const GraphSnapshot base = snapshotNetwork(net);
+    CHECK(unsharedBytes(base) > big->memoryBytes());
+    CHECK(unsharedBytes(base, &base) < 1000);
+
+    net.node(src).setPosition(10.0f, 20.0f);   // the node's state is new, its geometry is not
+    const GraphSnapshot moved = snapshotNetwork(net, &base);
+    CHECK(moved.nodes.at(src).state != base.nodes.at(src).state);
+    CHECK(unsharedBytes(base, &moved) < 10000);
+
+    auto extra = std::make_shared<Geometry>(*big);
+    extra->pointAttrib("weight");   // one more column: the others are shared
+    net.node(src).setGeometryParam("geometry", extra);
+    const GraphSnapshot weighted = snapshotNetwork(net, &moved);
+    const std::size_t cost = unsharedBytes(weighted, &moved);
+    CHECK(cost > 50000 * sizeof(float) && cost < 60000 * sizeof(float));
+}
+
 TEST(anEditDeepInsideNestedSubnetsReachesTheIncrementalSnapshotAndItsUndo) {
     Network net;
     const NodeId outer = net.addNode("subnet", "outer");

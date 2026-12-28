@@ -846,7 +846,63 @@ private:
     std::map<std::string, std::variant<double, std::string, GeometryHandle>> fields_;
 };
 
+// What a string keeps outside itself (a short one is kept in it).
+std::size_t heapBytes(const std::string& text) { return text.capacity() > std::string().capacity() ? text.capacity() + 1 : 0; }
+
+constexpr std::size_t kTreeNodeBytes = 4 * sizeof(void*);   // a map's or set's node, besides its value
+
+std::size_t heapBytes(const std::set<std::string>& names) {
+    std::size_t bytes = names.empty() ? 0 : sizeof(names) + kTreeNodeBytes + sizeof(std::string);   // with the container's own end node
+    for (const std::string& name : names) {
+        bytes += kTreeNodeBytes + sizeof(std::string) + heapBytes(name);
+    }
+    return bytes;
+}
+
+std::size_t heapBytes(const std::vector<std::string>& texts) {
+    std::size_t bytes = texts.capacity() * sizeof(std::string);
+    for (const std::string& text : texts) {
+        bytes += heapBytes(text);
+    }
+    return bytes;
+}
+
+std::size_t unsharedGeometryBytes(const GeometryHandle& mine, const GeometryHandle& theirs) {
+    if (!mine || mine == theirs) {
+        return 0;
+    }
+    return theirs ? mine->unsharedBytes(*theirs) : mine->memoryBytes();
+}
+
 }  // namespace
+
+std::size_t Node::stateBytes(const Node* other) const {
+    std::size_t bytes = sizeof(Node) + heapBytes(typeName_) + heapBytes(name_) + heapBytes(tags_);
+    bytes += floats_.size() * sizeof(std::pair<std::string, FloatParam>);
+    for (const auto& [name, param] : floats_) {
+        bytes += heapBytes(name) + heapBytes(param.userTags);
+        if (param.animation) {
+            bytes += sizeof(FloatParam::Animation) + heapBytes(param.animation->expression) + param.animation->keys.capacity() * sizeof(Keyframe) +
+                     param.animation->layers.capacity() * sizeof(FloatParam::LayerAnimation);
+            for (const FloatParam::LayerAnimation& layer : param.animation->layers) {
+                bytes += heapBytes(layer.expression) + layer.keys.capacity() * sizeof(Keyframe);
+            }
+        }
+    }
+    for (const auto& [name, text] : strings_) {
+        bytes += kTreeNodeBytes + 2 * sizeof(std::string) + heapBytes(name) + heapBytes(text);
+    }
+    for (const LazyContainer<std::set<std::string>>* names : {&rampParams_, &nodePathParams_, &referencedNodes_, &spare_, &spareRamps_}) {
+        bytes += heapBytes(names->get());
+    }
+    bytes += unsharedGeometryBytes(frozen_, other != nullptr ? other->frozen_ : nullptr);
+    for (const auto& [name, geometry] : geometries_) {
+        bytes += kTreeNodeBytes + sizeof(std::string) + sizeof(GeometryHandle);
+        const bool held = other != nullptr && other->hasGeometryParam(name);
+        bytes += unsharedGeometryBytes(geometry, held ? other->geometryParam(name) : nullptr);
+    }
+    return bytes;
+}
 
 std::unique_ptr<Node> Node::clone() const {
     std::unique_ptr<Node> copy = NodeRegistry::instance().create(typeName_);

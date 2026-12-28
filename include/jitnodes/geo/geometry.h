@@ -89,6 +89,9 @@ public:
     // The bytes this geometry holds: attribute columns (padded), primitives and string tables. Columns shared with another geometry are counted
     // in full, so a sum over several geometries can exceed what is allocated.
     size_t memoryBytes() const;
+    // memoryBytes without the columns (and string tables) that `other` holds under the same name.
+    // @scriptable ignore=true
+    size_t unsharedBytes(const Geometry& other) const;
     void addPrimitive(const Primitive& p);
     const std::vector<Primitive>& primitives() const { return primitives_; }
 

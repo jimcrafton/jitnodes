@@ -429,6 +429,11 @@ snapshot (`SnapshotNodes::erase`). If the result does not count the network's no
 instead. `Network::rewiredAt` is the touch revision of the last change of the nodes or wires, so a watermark tells a rewiring
 from an edit of values. `Network::takeContents` moves everything a top network holds into another, nodes and ids as they are,
 and leaves the first empty: handing a graph over costs no copy, and a snapshot of it stays valid for its new owner. At 2000 subnets in one level, a step after an add takes 0.03 ms and keeps about 13 KB (475 KB before).
+A node's inputs are `SnapshotInputs`: one list up to 64 inputs, blocks of 64 that snapshots share beyond that, so changing one
+input of a merge copies one block (and the list of blocks). Adding or removing an input in the middle moves the ones after it, and their
+blocks are new. `sameGraph` and `restoreSnapshot` skip blocks both snapshots hold; the restore does so unless a node was rebuilt.
+`unsharedBytes(snapshot, other)` is about what `snapshot` keeps in memory that `other` does not: an undo step costs that for its
+"before" against its "after".
 A node's state in a snapshot is `Node::clone`, which keeps no child graph: a subnet's clone has no child network at all
 (`SubnetNode` makes it when the node is attached or its child is first edited).
 

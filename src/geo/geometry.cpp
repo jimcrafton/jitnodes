@@ -310,6 +310,29 @@ size_t Geometry::memoryBytes() const {
     return bytes;
 }
 
+size_t Geometry::unsharedBytes(const Geometry& other) const {
+    if (this == &other) {
+        return 0;
+    }
+    size_t bytes = primitives_.capacity() * sizeof(Primitive);
+    for (const AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
+        const std::map<std::string, AttribArray>& theirs = other.attribMap(cls);
+        for (const auto& [name, column] : attribMap(cls)) {
+            const auto found = theirs.find(name);
+            const AttribArray* match = found != theirs.end() && found->second.type() == column.type() ? &found->second : nullptr;
+            if (match == nullptr || !column.sharesStorageWith(*match)) {
+                bytes += column.paddedSize() * sizeof(float);
+            }
+            if (column.type() == AttribType::string && (match == nullptr || column.tableHandle() != match->tableHandle())) {
+                for (size_t i = 0; i < column.table().size(); ++i) {
+                    bytes += column.table()[i].capacity() + sizeof(std::string);
+                }
+            }
+        }
+    }
+    return bytes;
+}
+
 bool sameGeometry(const Geometry& a, const Geometry& b) {
     if (a.pointCount() != b.pointCount() || a.primitiveCount() != b.primitiveCount() || a.details() != b.details()) return false;
     for (size_t i = 0; i < a.primitiveCount(); ++i) {

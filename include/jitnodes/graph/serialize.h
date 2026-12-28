@@ -74,11 +74,40 @@ void unlockAssetInstance(Network& net, NodeId id);
 // contents are part of the subnet node's text and are reloaded when it changes.
 struct GraphSnapshot;
 
+// The source of each input of a node, by input. Up to kBlock inputs are one list; more (a merge) are in blocks of kBlock that snapshots
+// share: changing one input copies one block, and two lists are compared and restored without looking into the blocks they have in common.
+class SnapshotInputs {
+public:
+    static constexpr std::size_t kBlock = 64;
+    using Block = std::vector<NodeId>;   // kBlock inputs; the last block what is left
+
+    SnapshotInputs() = default;
+    // Takes `previous`'s block in place of each block that says the same at the same place.
+    explicit SnapshotInputs(const std::vector<NodeId>& inputs, const SnapshotInputs* previous = nullptr);
+
+    std::size_t size() const { return blocks_ ? (blocks_->size() - 1) * kBlock + blocks_->back()->size() : few_.size(); }
+    bool empty() const { return size() == 0; }
+    NodeId operator[](std::size_t i) const { return blocks_ ? (*(*blocks_)[i / kBlock])[i % kBlock] : few_[i]; }
+    // Whether the block input `i` is in is the very one `o` holds there.
+    bool sharesBlockWith(const SnapshotInputs& o, std::size_t i) const {
+        const std::size_t block = i / kBlock;
+        return blocks_ && o.blocks_ && block < blocks_->size() && block < o.blocks_->size() && (*blocks_)[block] == (*o.blocks_)[block];
+    }
+    bool operator==(const SnapshotInputs& o) const;
+    bool operator==(const std::vector<NodeId>& inputs) const;
+    // The bytes of the lists and blocks this holds and `other` (null: none) does not.
+    std::size_t unsharedBytes(const SnapshotInputs* other) const;
+
+private:
+    std::vector<NodeId> few_;
+    std::shared_ptr<const std::vector<std::shared_ptr<const Block>>> blocks_;   // instead of few_ for more than kBlock inputs
+};
+
 struct NodeMeta {
     std::string type;
     std::string name;
     std::vector<std::string> spare;
-    std::vector<NodeId> inputs;
+    SnapshotInputs inputs;
     bool operator==(const NodeMeta& o) const { return type == o.type && name == o.name && spare == o.spare && inputs == o.inputs; }
 };
 
@@ -284,6 +313,10 @@ inline NodeId pasteNode(Network& net, const NodeClip& clip) { return pasteNodes(
 
 GraphSnapshot snapshotNetwork(const Network& net, const GraphSnapshot* previous = nullptr);
 bool sameGraph(const GraphSnapshot& a, const GraphSnapshot& b);
+// About how many bytes `snapshot` keeps in memory that `other` (null: nothing) does not hold too: the blocks, node states, wiring, subnet
+// snapshots and geometry columns only it has. What an undo step costs is this for its "before" against its "after". Blocks both hold are not
+// looked into, so it costs what differs. Data shared with a third snapshot or with another node is counted.
+std::size_t unsharedBytes(const GraphSnapshot& snapshot, const GraphSnapshot* other = nullptr);
 // Makes net match target, starting from `current` (a snapshot of net's present state; taken when null).
 RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const GraphSnapshot* current = nullptr);
 

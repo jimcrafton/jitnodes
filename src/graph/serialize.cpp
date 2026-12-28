@@ -1477,6 +1477,76 @@ void unlockAssetInstance(Network& net, NodeId id) {
 
 size_t outdatedAssetInstances(const Network& net, const std::string& typeName) { return countOutdated(net, typeName); }
 
+SnapshotInputs::SnapshotInputs(const std::vector<NodeId>& inputs, const SnapshotInputs* previous) {
+    if (inputs.size() <= kBlock) {
+        few_ = inputs;
+        return;
+    }
+    auto blocks = std::make_shared<std::vector<std::shared_ptr<const Block>>>();
+    blocks->reserve((inputs.size() + kBlock - 1) / kBlock);
+    for (std::size_t at = 0; at < inputs.size(); at += kBlock) {
+        const auto first = inputs.begin() + static_cast<std::ptrdiff_t>(at);
+        const auto last = inputs.begin() + static_cast<std::ptrdiff_t>(std::min(at + kBlock, inputs.size()));
+        const std::size_t index = blocks->size();
+        const Block* old = previous && previous->blocks_ && index < previous->blocks_->size() ? (*previous->blocks_)[index].get() : nullptr;
+        if (old && std::equal(first, last, old->begin(), old->end())) {
+            blocks->push_back((*previous->blocks_)[index]);
+        } else {
+            blocks->push_back(std::make_shared<const Block>(first, last));
+        }
+    }
+    blocks_ = std::move(blocks);
+}
+
+bool SnapshotInputs::operator==(const SnapshotInputs& o) const {
+    if (!blocks_ || !o.blocks_) {
+        return !blocks_ && !o.blocks_ && few_ == o.few_;
+    }
+    if (blocks_ == o.blocks_) {
+        return true;
+    }
+    if (blocks_->size() != o.blocks_->size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < blocks_->size(); ++i) {
+        if ((*blocks_)[i] != (*o.blocks_)[i] && *(*blocks_)[i] != *(*o.blocks_)[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SnapshotInputs::operator==(const std::vector<NodeId>& inputs) const {
+    if (!blocks_) {
+        return few_ == inputs;
+    }
+    if (size() != inputs.size()) {
+        return false;
+    }
+    auto at = inputs.begin();
+    for (const std::shared_ptr<const Block>& block : *blocks_) {
+        if (!std::equal(block->begin(), block->end(), at)) {
+            return false;
+        }
+        at += static_cast<std::ptrdiff_t>(block->size());
+    }
+    return true;
+}
+
+std::size_t SnapshotInputs::unsharedBytes(const SnapshotInputs* other) const {
+    std::size_t bytes = few_.capacity() * sizeof(NodeId);
+    if (!blocks_ || (other && other->blocks_ == blocks_)) {
+        return bytes;
+    }
+    bytes += sizeof(*blocks_) + blocks_->capacity() * sizeof((*blocks_)[0]);
+    for (std::size_t i = 0; i < blocks_->size(); ++i) {
+        if (!other || !sharesBlockWith(*other, i * kBlock)) {
+            bytes += sizeof(Block) + (*blocks_)[i]->capacity() * sizeof(NodeId);
+        }
+    }
+    return bytes;
+}
+
 namespace {
 
 // One level of snapshotNetwork. `allowPartial`: start from `previous` and redo only the nodes its network logged as touched since (adds,
@@ -1507,6 +1577,7 @@ GraphSnapshot snapshotLevel(const Network& net, const GraphSnapshot* previous, b
             }
         }
     }
+    std::vector<NodeId> inputs;
     for (NodeId id : partial ? redo : net.nodeIds()) {
         if (!net.hasNode(id)) {
             snap.nodes.erase(id);   // removed since the previous snapshot
@@ -1514,19 +1585,21 @@ GraphSnapshot snapshotLevel(const Network& net, const GraphSnapshot* previous, b
         }
         const Node& n = net.node(id);
         NodeSnapshot s;
-        NodeMeta meta;
-        meta.type = n.typeName();
-        meta.name = n.name();
-        meta.spare = n.spareNames();
-        for (int i = 0; i < n.inputCount(); ++i) meta.inputs.push_back(net.inputOf(id, i));
+        std::vector<std::string> spare = n.spareNames();
+        inputs.clear();
+        for (int i = 0; i < n.inputCount(); ++i) inputs.push_back(net.inputOf(id, i));
 
         const NodeSnapshot* old = nullptr;
         if (previous) {
             auto it = previous->nodes.find(id);
             if (it != previous->nodes.end()) old = &it->second;
         }
-        if (old && old->meta && *old->meta == meta) s.meta = old->meta;
-        else s.meta = std::make_shared<const NodeMeta>(std::move(meta));
+        const NodeMeta* had = old ? old->meta.get() : nullptr;
+        if (had && had->type == n.typeName() && had->name == n.name() && had->spare == spare && had->inputs == inputs) {
+            s.meta = old->meta;
+        } else {
+            s.meta = std::make_shared<const NodeMeta>(NodeMeta{n.typeName(), n.name(), std::move(spare), SnapshotInputs(inputs, had ? &had->inputs : nullptr)});
+        }
         // Edits inside a subnet do not touch the container node, so its contents are snapshotted separately (and are not part of its text).
         const Network* child = n.childNetwork();
         const bool ownsChild = child != nullptr && !n.isAssetInstance();
@@ -1863,6 +1936,60 @@ bool sameGraph(const GraphSnapshot& a, const GraphSnapshot& b) {
     return true;
 }
 
+std::size_t unsharedBytes(const GraphSnapshot& snapshot, const GraphSnapshot* other) {
+    constexpr std::size_t kControl = 2 * sizeof(void*);   // what a shared_ptr allocates beside its object
+    const SnapshotNodes::Chunks& chunks = snapshot.nodes.chunks();
+    std::size_t bytes = sizeof(GraphSnapshot) + chunks.capacity() * sizeof(SnapshotNodes::Chunks::value_type);
+    if (snapshot.volatileNodes && !(other && other->volatileNodes == snapshot.volatileNodes)) {
+        bytes += kControl + sizeof(*snapshot.volatileNodes) + snapshot.volatileNodes->capacity() * sizeof(NodeId);
+    }
+    if (snapshot.animLayers && !(other && other->animLayers == snapshot.animLayers)) {
+        bytes += kControl + sizeof(*snapshot.animLayers) + snapshot.animLayers->capacity() * sizeof(AnimLayer);
+    }
+    static const SnapshotNodes::Chunks none;
+    const SnapshotNodes::Chunks& theirs = other ? other->nodes.chunks() : none;
+    auto their = theirs.begin();
+    for (const auto& [key, chunk] : chunks) {
+        while (their != theirs.end() && their->first < key) {
+            ++their;
+        }
+        const std::vector<SnapshotNodes::Entry>* had = nullptr;
+        if (their != theirs.end() && their->first == key) {
+            if (their->second == chunk) {
+                continue;
+            }
+            had = &their->second->entries;
+        }
+        bytes += kControl + sizeof(SnapshotNodes::Chunk) + chunk->entries.capacity() * sizeof(SnapshotNodes::Entry);
+        std::size_t k = 0;
+        for (const auto& [id, node] : chunk->entries) {
+            const NodeSnapshot* old = nullptr;
+            if (had != nullptr) {
+                while (k < had->size() && (*had)[k].first < id) {
+                    ++k;
+                }
+                if (k < had->size() && (*had)[k].first == id) {
+                    old = &(*had)[k].second;
+                }
+            }
+            if (!old || old->state != node.state) {
+                bytes += kControl + node.state->stateBytes(old ? old->state.get() : nullptr);
+            }
+            if (!old || old->meta != node.meta) {
+                const NodeMeta& meta = *node.meta;
+                bytes += kControl + sizeof(NodeMeta) + meta.inputs.unsharedBytes(old ? &old->meta->inputs : nullptr);
+                for (const std::string& name : meta.spare) {
+                    bytes += sizeof(std::string) + name.capacity();
+                }
+            }
+            if (node.child && !(old && old->child == node.child)) {
+                bytes += kControl + unsharedBytes(*node.child, old ? old->child.get() : nullptr);
+            }
+        }
+    }
+    return bytes;
+}
+
 RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const GraphSnapshot* current) {
     GraphSnapshot owned;
     if (!current) {
@@ -1928,13 +2055,18 @@ RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const Gr
         ++stats.updated;
     }
 
-    // When nothing was removed, rebuilt or added, a node whose meta is the very object `current` holds is wired as it already is.
-    const bool wiringIntact = toAdd.empty() && stats.removed == 0;
+    // A node whose meta, or a block of its inputs, is the very object `current` holds is wired as it already is: what was removed is no input in
+    // `target`, what was added none in `current`. Only a rebuilt node is in both, and lost its wires.
+    const bool wiringIntact = stats.rebuilt == 0;
     std::vector<std::tuple<NodeId, int, NodeId>> connects;
-    const auto wire = [&](NodeId id, const NodeSnapshot& t) {
-        const std::vector<NodeId>& wantedInputs = t.meta->inputs;
+    const auto wire = [&](NodeId id, const NodeSnapshot& t, const NodeSnapshot* had) {
+        const SnapshotInputs& wantedInputs = t.meta->inputs;
         const size_t slots = std::max(wantedInputs.size(), static_cast<size_t>(net.node(id).inputCount()));
         for (size_t i = 0; i < slots; ++i) {
+            if (had && i % SnapshotInputs::kBlock == 0 && wantedInputs.sharesBlockWith(had->meta->inputs, i)) {
+                i += SnapshotInputs::kBlock - 1;
+                continue;
+            }
             const NodeId wanted = i < wantedInputs.size() ? wantedInputs[i] : invalidNodeId;
             const NodeId live = net.inputOf(id, static_cast<int>(i));
             if (live == wanted) continue;
@@ -1943,15 +2075,32 @@ RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const Gr
             ++stats.rewired;
         }
     };
-    for (std::size_t i = 0; i < wantChunks.size(); ++i) {
-        const auto& entries = wantChunks[i].second->entries;
-        // The same node set, so the blocks line up one to one.
-        const bool alike = wiringIntact && i < hadChunks.size() && hadChunks[i].first == wantChunks[i].first;
-        if (alike && hadChunks[i].second == wantChunks[i].second) continue;
-        const std::vector<SnapshotNodes::Entry>* had = alike ? &hadChunks[i].second->entries : nullptr;
-        for (std::size_t k = 0; k < entries.size(); ++k) {
-            if (had != nullptr && k < had->size() && (*had)[k].first == entries[k].first && (*had)[k].second.meta == entries[k].second.meta) continue;
-            wire(entries[k].first, entries[k].second);
+    auto hadChunk = hadChunks.begin();
+    for (const auto& [key, chunk] : wantChunks) {
+        while (hadChunk != hadChunks.end() && hadChunk->first < key) {
+            ++hadChunk;
+        }
+        const std::vector<SnapshotNodes::Entry>* had = nullptr;
+        if (wiringIntact && hadChunk != hadChunks.end() && hadChunk->first == key) {
+            if (hadChunk->second == chunk) {
+                continue;
+            }
+            had = &hadChunk->second->entries;
+        }
+        std::size_t k = 0;
+        for (const SnapshotNodes::Entry& entry : chunk->entries) {
+            const NodeSnapshot* before = nullptr;
+            if (had != nullptr) {
+                while (k < had->size() && (*had)[k].first < entry.first) {
+                    ++k;
+                }
+                if (k < had->size() && (*had)[k].first == entry.first) {
+                    before = &(*had)[k].second;
+                }
+            }
+            if (before == nullptr || before->meta != entry.second.meta) {
+                wire(entry.first, entry.second, before);
+            }
         }
     }
     for (const auto& [from, input, to] : connects) net.connect(from, to, input);

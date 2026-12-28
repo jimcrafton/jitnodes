@@ -399,6 +399,10 @@ public:
     // Not compared: id, name, wiring and anything cooked. An override that keeps state outside save and load calls this first.
     // @scriptable ignore=true
     virtual bool hasSameStateAs(const Node& other) const;
+    // About how many bytes the state of this clone takes (copyStateFrom's, not what is cooked), without the geometry `other` (null: none)
+    // holds too. A node type's own fields are not counted.
+    // @scriptable ignore=true
+    std::size_t stateBytes(const Node* other) const;
 
     // A `transform` node's offset: a matrix applied after its own values, so what it does to a point is offset x values. It lets the values
     // be zeroed while the result stays where it is. It is never keyed or driven by an expression; it is saved, undone and copied with the
