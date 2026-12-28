@@ -261,11 +261,12 @@ void Node::setFloat(const std::string& name, float value) {
         touch();
         return;
     }
+    const bool followed = dependsOnPlayhead();
     // A value with animation layers on top is their base: the result changes, and the next evaluation works it out.
     if (!p.animated()) {
         p.resolved = value;
     }
-    markChanged(false);
+    markChanged(followed != dependsOnPlayhead());
 }
 
 void Node::publishFloat(const std::string& name, float value) {
@@ -877,6 +878,7 @@ void Node::copyStateFrom(const Node& source) {
     // Only a change to what drives the cook through time or other nodes (expressions, keys, spare parameters, text) is structural; a plain value
     // change must not drop the time caches of the whole network.
     bool structural = spare_ != source.spare_;
+    const bool followed = dependsOnPlayhead();
     for (const auto& entry : floats_) {
         structural = structural || entry.second.animated();
     }
@@ -905,7 +907,7 @@ void Node::copyStateFrom(const Node& source) {
     source.save(fields);
     load(fields);
     rebuildReferences();
-    markChanged(structural);
+    markChanged(structural || followed != dependsOnPlayhead());
 }
 
 void Node::setTransformOffset(const Matrix2D&) {

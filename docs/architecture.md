@@ -287,7 +287,8 @@ Consequences worth knowing:
 - **Time:** `setTime(t)` only dirties nodes whose parameters depend on time: keyframes, `time` / `frame` in an
   expression, or references (transitively, also through `parent.`) to such parameters. Everything else keeps its cache,
   which is why scrubbing or playing a mostly static graph is cheap. A node that reads `CookContext::time` itself (the
-  `particles` simulation) says so by overriding `Node::dependsOnPlayhead()`, and is then dirtied by every `setTime`. Such a
+  `particles` simulation) says so by overriding `Node::dependsOnPlayhead()`, and is then dirtied by every `setTime`; the
+  answer may depend on the node's own parameters. Such a
   node may keep state between cooks (the simulation keeps its latest step) as long as the result stays a pure function of
   inputs, parameters and time.
 

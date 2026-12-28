@@ -364,6 +364,7 @@ public:
     virtual void releaseChildNetwork() {}
     virtual bool childDependsOnTime() const { return false; }
     // True for nodes that read the playhead (CookContext::time) themselves, such as a simulation: the network recooks them when the time changes.
+    // The answer may depend on the node's parameters.
     virtual bool dependsOnPlayhead() const { return false; }
     // Asked while planning a cook: false means cook() will not look at its inputs, so they are neither cooked nor required to be connected.
     virtual bool needsInputs() { return true; }

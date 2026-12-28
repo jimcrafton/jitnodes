@@ -1747,6 +1747,45 @@ TEST(aNodeThatReadsAnotherByNameFollowsItsEditsKeysAndRenames) {
     CHECK(reader.referencedNodes().empty());
 }
 
+namespace {
+
+// Follows the playhead only while its `follow` is on.
+class FollowsWhenOn : public Node {
+public:
+    FollowsWhenOn() : Node("testFollowsWhenOn", 0) { declareFloat("follow", 0.0f); }
+    bool dependsOnPlayhead() const override { return getFloat("follow") != 0.0f; }
+    GeometryHandle cook(CookContext& context, const std::vector<GeometryHandle>&) override {
+        auto made = std::make_shared<Geometry>();
+        made->setDetail("time", static_cast<float>(context.time));
+        return made;
+    }
+};
+
+}
+
+TEST(aParameterThatMakesANodeFollowThePlayheadCountsFromTheNextTime) {
+    NodeRegistry::instance().registerType("testFollowsWhenOn", [] { return std::make_unique<FollowsWhenOn>(); });
+    Network net;
+    const NodeId id = net.addNode("testFollowsWhenOn", "a");
+    const auto timeAfter = [&](double time) {
+        net.setTime(time);
+        return net.cook(id)->detail("time");
+    };
+    CHECK(timeAfter(1.0) == 1.0f);
+    CHECK(timeAfter(2.0) == 1.0f);
+    const std::unique_ptr<Node> off = net.node(id).clone();
+    net.node(id).setFloat("follow", 1.0f);
+    CHECK(timeAfter(3.0) == 3.0f);
+    CHECK(timeAfter(4.0) == 4.0f);
+    const std::unique_ptr<Node> on = net.node(id).clone();
+    net.node(id).copyStateFrom(*off);
+    CHECK(timeAfter(5.0) == 5.0f);
+    CHECK(timeAfter(6.0) == 5.0f);
+    net.node(id).copyStateFrom(*on);
+    CHECK(timeAfter(7.0) == 7.0f);
+    CHECK(timeAfter(8.0) == 8.0f);
+}
+
 TEST(transformValuesDecomposeBackToThemselves) {
     TransformValues v;
     v.tx = 12.0;
