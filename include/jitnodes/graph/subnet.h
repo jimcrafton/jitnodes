@@ -11,6 +11,8 @@
 
 namespace jitnodes {
 
+struct GraphSnapshot;
+
 // A node that contains a network. Its inputs are exposed inside as `subnetInput` nodes (parameter `index`),
 // its result is the child network's display node, and parameters added with addSpareFloat ("promoted"
 // parameters) are visible inside as `parent.<name>` in expressions. The child shares the parent's kernel
@@ -47,6 +49,10 @@ public:
 
     GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>& inputs) override;
 
+    // This subnet as a graph of one node (id 1, its display node) with everything in it, as an instance holds it (instanceNode.h). The same
+    // handle is returned until something of it changes, and what did not change is shared with the one before. Any number of threads may ask.
+    std::shared_ptr<const GraphSnapshot> wholeSnapshot() const;
+
 protected:
     // Cooks the child network at `time` with `externals` as its subnetInput geometry. `refresh` recooks every node that reads `parent.`
     // values (a loop node changes them between calls).
@@ -59,6 +65,7 @@ private:
     Matrix2D offset_;
     std::vector<float> lastSpare_;
     std::vector<std::string> lastSpareRamps_;
+    mutable std::shared_ptr<const GraphSnapshot> whole_;   // the latest wholeSnapshot
     bool cooked_ = false;
 };
 

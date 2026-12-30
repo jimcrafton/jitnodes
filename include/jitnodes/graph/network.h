@@ -178,6 +178,7 @@ void registerFileNodes();
 void registerStringNodes();
 void registerLoopNodes();
 void registerSubnetNodes();
+void registerInstanceNode();
 void registerAudioNodes();
 
 // @scriptable
@@ -391,8 +392,14 @@ public:
     NodeId ownerNode() const { return owner_; }
     // Node uids (Node::uid) come from one counter per document, kept by the root network. reserveUid is for a node loaded with a saved uid:
     // the counter moves past it so a later node never takes the same one.
-    uint32_t takeUid() { return root().nextUid_++; }
-    void reserveUid(uint32_t uid) { Network& r = root(); if (uid >= r.nextUid_) r.nextUid_ = uid + 1; }
+    uint32_t takeUid() { return isMirror() ? 0 : root().nextUid_++; }
+    void reserveUid(uint32_t uid) { if (isMirror()) return; Network& r = root(); if (uid >= r.nextUid_) r.nextUid_ = uid + 1; }
+    // A mirror holds copies of nodes that are elsewhere in the document (an instance's contents, instanceNode.h), as does every network inside
+    // it: its nodes take no uids. It changes while the document cooks, so nothing of it may reach the networks around it: the paths that leave
+    // it are no references of the subnet node at its edge (those of the nodes it copies already are).
+    bool isMirror() const { return mirror_ || (parent_ != nullptr && parent_->isMirror()); }
+    bool isMirrorEdge() const { return mirror_; }
+    void setMirror(bool mirror) { mirror_ = mirror; }
     // The uids of the subnets around this network, outermost first, each followed by '/'; the start of every shape key made inside it.
     std::string keyPrefix() const;
     void setParent(Network* parent, NodeId owner);
@@ -568,7 +575,7 @@ private:
     // invalidateTimeCache bumps the root's timeEpoch_ instead of walking every network below: a network whose timeEpochSeen_ is behind
     // rebuilds timeAffected_ at its next setTime. That drops more caches than the walk did (all of them), never fewer. Epochs come from
     // one process-wide counter, so a subnet moved into another tree never matches its new root by chance.
-    std::uint64_t timeEpoch_;   // only the root's is used
+    std::atomic<std::uint64_t> timeEpoch_;   // only the root's is used; an instance may bump it while others cook
     mutable std::uint64_t timeEpochSeen_ = 0;
     // Reverse indexes, kept in step with every change of wiring and of expression references: consumers_ holds one entry per wired
     // input (so a node wired twice into one consumer appears twice), referrers_ the nodes whose expressions mention a node name.
@@ -620,6 +627,7 @@ private:
     Network* parent_ = nullptr;
     NodeId owner_ = invalidNodeId;
     bool propagateToParent_ = true;
+    bool mirror_ = false;
     std::vector<GeometryHandle> externalInputs_;
     double time_ = 0.0;
     double fps_ = 24.0;

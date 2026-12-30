@@ -366,6 +366,7 @@ void registerBuiltinNodes() {
     registerStringNodes();
     registerLoopNodes();
     registerSubnetNodes();
+    registerInstanceNode();
     registerAudioNodes();
     NodeRegistry::instance().setAuthorOfUnauthored("jitnodes");
 }

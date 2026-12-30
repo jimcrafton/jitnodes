@@ -1,8 +1,10 @@
 #include "jitnodes/graph/subnet.h"
 
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 
+#include "jitnodes/graph/serialize.h"
 #include "nodeUtil.h"
 
 namespace jitnodes {
@@ -94,6 +96,33 @@ void SubnetNode::load(NodeReader& in) {
     if (objectTransform_) {
         setTransformOffset(loadTransformOffset(in));
     }
+}
+
+std::shared_ptr<const GraphSnapshot> SubnetNode::wholeSnapshot() const {
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    const Network& inner = network();
+    const NodeSnapshot* old = whole_ ? &whole_->nodes.at(1) : nullptr;
+    const bool sameNode = old != nullptr && old->revision == revision() && old->meta->name == name();
+    if (sameNode && old->child->touchMark == inner.touchRevision() && old->child->topology == inner.topologyRevision() &&
+        old->child->display == inner.displayNode()) {
+        return whole_;
+    }
+    NodeSnapshot node;
+    node.revision = revision();
+    if (sameNode) {
+        node.state = old->state;
+        node.meta = old->meta;
+    } else {
+        node.state = clone();
+        node.meta = std::make_shared<const NodeMeta>(NodeMeta{typeName(), name(), spareNames(), SnapshotInputs(std::vector<NodeId>(size_t(inputCount()), invalidNodeId))});
+    }
+    node.child = std::make_shared<const GraphSnapshot>(snapshotNetwork(inner, old != nullptr ? old->child.get() : nullptr));
+    auto whole = std::make_shared<GraphSnapshot>();
+    whole->nodes.set(1, std::move(node));
+    whole->display = 1;
+    whole_ = std::move(whole);
+    return whole_;
 }
 
 GeometryHandle SubnetNode::cook(CookContext& ctx, const std::vector<GeometryHandle>& inputs) {

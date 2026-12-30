@@ -31,6 +31,7 @@
 #include "jitnodes/graph/imageNode.h"
 #include "jitnodes/graph/editNode.h"
 #include "jitnodes/graph/imageOut.h"
+#include "jitnodes/graph/instanceNode.h"
 #include "jitnodes/graph/network.h"
 #include "jitnodes/graph/paramPath.h"
 #include "jitnodes/graph/pathLinks.h"

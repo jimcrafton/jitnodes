@@ -338,6 +338,11 @@ void writeStandardBody(json5::builder& b, const Node& n) {
         for (const std::string& name : n.spareRampNames()) b += b.new_string(name);
         b["spareRamps"] = b.pop();
     }
+    if (!n.spareStringNames().empty()) {
+        b.push_array();
+        for (const std::string& name : n.spareStringNames()) b += b.new_string(name);
+        b["spareStrings"] = b.pop();
+    }
 
     // Only the tags a person added to a parameter; the ones the node type declares come from the type.
     bool hasParamTags = false;
@@ -798,6 +803,19 @@ void readStandardBody(Node& n, const json5::value& nv, bool declareSpare, std::m
                 const std::string rampName = keyOf(requireString(s, "spare ramp name"));
                 if (!n.isSpareRamp(rampName)) {
                     n.addSpareRamp(rampName, Ramp().toText());
+                }
+            }
+        }
+        json5::value spareStrings;
+        if (declareSpare && member(nv, "spareStrings", spareStrings)) {
+            const json5::array_view names(spareStrings);
+            if (!names.is_valid()) {
+                fail("spareStrings must be an array of names");
+            }
+            for (const json5::value& s : names) {
+                const std::string stringName = requireString(s, "spare string name");
+                if (!n.isSpareString(stringName)) {
+                    n.addSpareString(stringName, std::string());
                 }
             }
         }
@@ -2115,7 +2133,8 @@ RestoreStats restoreSnapshot(Network& net, const GraphSnapshot& target, const Gr
     if (net.imageDisplayNode() != target.imageDisplay) {
         net.setImageDisplayNode(target.imageDisplay);
     }
-    if (net.fps() != target.fps) {
+    // A subnet takes its rate from the network around it when it cooks.
+    if (net.parent() == nullptr && net.fps() != target.fps) {
         net.setFps(target.fps);
         for (NodeId id : net.nodeIds()) net.markDirty(id);
     }

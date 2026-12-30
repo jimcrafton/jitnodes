@@ -377,6 +377,9 @@ still exists), migration hooks can rename or rescale parameters across versions,
 instance back into an editable subnet. A guide to writing, using and updating assets, in code and in the editor, is [assets.md](assets.md); more
 details are in [design.md](design.md#subnets-and-assets).
 
+An **instance** (`InstanceNode`) cooks to what another subnet of the same document makes, and follows it as it is edited:
+[instances.md](instances.md).
+
 **Depth limits.** Planning, merge flattening and `executionOrder` are iterative, so a chain or a left-leaning merge tree of
 any length cooks. What still recurses is limited so that it fails with an error instead of overflowing the stack:
 subnets and assets nest at most `Network::maxSubnetDepth` (64) levels (cooking, saving, loading and undo recurse through

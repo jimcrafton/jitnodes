@@ -104,7 +104,7 @@ void Node::addSpareFloat(const std::string& name, float defaultValue) {
     }
     declareFloat(name, defaultValue);
     spare_.insert(name);
-    touch();
+    markChanged();
 }
 
 bool Node::removeSpareFloat(const std::string& name) {
@@ -215,6 +215,24 @@ bool Node::removeSpareRamp(const std::string& name) {
     strings_.erase(name);
     rampParams_.erase(name);
     rebuildReferences();
+    markChanged();
+    return true;
+}
+
+void Node::addSpareString(const std::string& name, const std::string& value) {
+    if (hasFloat(name) || hasString(name)) {
+        throw std::runtime_error("parameter '" + name + "' already exists on " + typeName_);
+    }
+    strings_[name] = value;
+    spareStrings_.insert(name);
+    markChanged();
+}
+
+bool Node::removeSpareString(const std::string& name) {
+    if (spareStrings_.erase(name) == 0) {
+        return false;
+    }
+    strings_.erase(name);
     markChanged();
     return true;
 }
@@ -680,7 +698,7 @@ void Node::rebuildReferences(bool notify) {
         }
     }
     // A path inside a subnet that leaves its network is, to the network around the subnet, a reference of the subnet node.
-    if (const Network* child = childNetwork()) {
+    if (const Network* child = childNetwork(); child != nullptr && !child->isMirrorEdge()) {
         for (const auto& [reference, count] : child->outwardReferences()) {
             referencedNodes_.insert(reference.substr(3));
         }
@@ -892,7 +910,7 @@ std::size_t Node::stateBytes(const Node* other) const {
     for (const auto& [name, text] : strings_) {
         bytes += kTreeNodeBytes + 2 * sizeof(std::string) + heapBytes(name) + heapBytes(text);
     }
-    for (const LazyContainer<std::set<std::string>>* names : {&rampParams_, &nodePathParams_, &referencedNodes_, &spare_, &spareRamps_}) {
+    for (const LazyContainer<std::set<std::string>>* names : {&rampParams_, &nodePathParams_, &referencedNodes_, &spare_, &spareRamps_, &spareStrings_}) {
         bytes += heapBytes(names->get());
     }
     bytes += unsharedGeometryBytes(frozen_, other != nullptr ? other->frozen_ : nullptr);
@@ -944,6 +962,7 @@ void Node::copyStateFrom(const Node& source) {
     structural = structural || spareRamps_ != source.spareRamps_;
     spare_ = source.spare_;
     spareRamps_ = source.spareRamps_;
+    spareStrings_ = source.spareStrings_;
     rampParams_ = source.rampParams_;
     floats_ = source.floats_;
     std::vector<std::string> changedStrings;
@@ -995,7 +1014,8 @@ bool Node::hasSameStateAs(const Node& other) const {
         return true;
     }
     if (other.typeName_ != typeName_ || other.uid_ != uid_ || other.hasPosition_ != hasPosition_ || other.bypassed_ != bypassed_ ||
-        other.tags_ != tags_ || other.spare_ != spare_ || other.spareRamps_ != spareRamps_ || other.strings_ != strings_ ||other.floats_.size() != floats_.size() ||
+        other.tags_ != tags_ || other.spare_ != spare_ || other.spareRamps_ != spareRamps_ || other.spareStrings_ != spareStrings_ || other.strings_ != strings_ ||
+        other.floats_.size() != floats_.size() ||
         other.geometries_.size() != geometries_.size()) {
         return false;
     }

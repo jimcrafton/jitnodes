@@ -774,7 +774,7 @@ void Network::countOutward(const std::set<std::string>& references, int delta) {
     if (outward_.empty()) {
         outward_.clear();
     }
-    if (changed && parent_ != nullptr && parent_->hasNode(owner_)) {
+    if (changed && parent_ != nullptr && !mirror_ && parent_->hasNode(owner_)) {
         parent_->node(owner_).rebuildReferences();
     }
 }

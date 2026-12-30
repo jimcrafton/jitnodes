@@ -13418,6 +13418,187 @@ TEST(snapshotsShareThePosesThatDidNotChange) {
     CHECK(sameGraph(before, snapshotNetwork(rig.net)));
 }
 
+// A definition D (a line `l` into a transform `t`) beside an instance `i` of it in a subnet S.
+struct InstanceRig {
+    Network net{4};
+    NodeId d = 0, s = 0, i = 0, l = 0, t = 0;
+
+    InstanceRig() {
+        d = net.addNode("subnet0", "D");
+        Network& in = def();
+        l = in.addNode("line", "l");
+        in.node(l).setFloat("count", 2.0f);
+        in.node(l).setFloat("x2", 10.0f);
+        t = in.addNode("transform", "t");
+        in.connect(l, t);
+        in.setDisplayNode(t);
+        s = net.addNode("subnet0", "S");
+        i = holder().addNode(instanceNodeType, "i");
+        holder().node(i).setString("source", "/D");
+        holder().setDisplayNode(i);
+    }
+    Network& def() { return subnetOf(net, d).network(); }
+    Network& holder() { return subnetOf(net, s).network(); }
+    InstanceNode& instance() { return static_cast<InstanceNode&>(holder().node(i)); }
+    float x(size_t point = 1) { return net.cook(s)->x()[point]; }
+};
+
+TEST(anInstanceMakesWhatItsDefinitionMakesAndFollowsIt) {
+    InstanceRig rig;
+    CHECK_NEAR(rig.x(), 10.0f);
+    CHECK(rig.instance().definition() == std::make_pair(static_cast<const Network*>(&rig.net), rig.d));
+    const std::string key = rig.net.keyPrefix() + rig.net.node(rig.s).uidText() + "/" + rig.instance().uidText() + "/" + rig.net.node(rig.d).uidText();
+    CHECK(rig.instance().network().keyPrefix() + rig.net.node(rig.d).uidText() == key);
+
+    // Only what changed is redone, and the copy's nodes have the uids of the originals.
+    Network& copy = subnetOf(rig.instance().network(), 1).network();
+    CHECK(copy.node(rig.l).uid() == rig.def().node(rig.l).uid());
+    const size_t lines = copy.node(rig.l).cookCount();
+    rig.def().node(rig.t).setFloat("tx", 5.0f);
+    CHECK_NEAR(rig.x(), 15.0f);
+    CHECK(copy.node(rig.l).cookCount() == lines);
+
+    // Nodes and wires added, keys and the time.
+    const NodeId more = rig.def().addNode("transform", "more");
+    rig.def().connect(rig.t, more);
+    rig.def().setDisplayNode(more);
+    rig.def().node(more).setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 100.0f, KeyInterp::linear}});
+    CHECK_NEAR(rig.x(), 15.0f);
+    CHECK(rig.net.dependsOnTime(rig.s));
+    rig.net.setTime(0.5);
+    CHECK_NEAR(rig.x(), 65.0f);
+    rig.net.setTime(1.0);
+    CHECK_NEAR(rig.x(), 115.0f);
+    rig.def().removeNode(more);
+    rig.def().setDisplayNode(rig.t);
+    CHECK_NEAR(rig.x(), 15.0f);
+
+    // A rename is followed; without a definition there is nothing.
+    rig.net.renameNode(rig.d, "Star");
+    CHECK(rig.instance().getString("source") == "/Star");
+    CHECK_NEAR(rig.x(), 15.0f);
+    rig.net.removeNode(rig.d);
+    CHECK(rig.net.cook(rig.s)->pointCount() == 0);
+    CHECK(rig.net.indexesConsistent() && rig.holder().indexesConsistent());
+}
+
+TEST(instancesTakeNoUidsAndAreNotSavedOrKeptByUndo) {
+    InstanceRig rig;
+    const uint32_t next = rig.net.takeUid();
+    rig.x();
+    CHECK(rig.net.takeUid() == next + 1);
+    CHECK(saveNetwork(rig.net).find("\"l\"") == saveNetwork(rig.net).rfind("\"l\""));
+    Network loaded(1);
+    loadNetwork(loaded, saveNetwork(rig.net));
+    CHECK_NEAR(loaded.cook(loaded.findNode("S"))->x()[1], 10.0f);
+
+    // An edit beside the definition shares its snapshot; undoing an edit of it reaches the instance.
+    const GraphSnapshot before = snapshotNetwork(rig.net);
+    rig.net.node(rig.s).setFloat("tx", 3.0f);
+    const GraphSnapshot moved = snapshotNetwork(rig.net, &before);
+    CHECK(moved.nodes.at(rig.d).state == before.nodes.at(rig.d).state && moved.nodes.at(rig.d).child == before.nodes.at(rig.d).child);
+    rig.def().node(rig.l).setFloat("x2", 50.0f);
+    CHECK_NEAR(rig.x(), 53.0f);
+    const GraphSnapshot edited = snapshotNetwork(rig.net, &moved);
+    CHECK(edited.nodes.at(rig.s).sharesAllWith(moved.nodes.at(rig.s)));
+    restoreSnapshot(rig.net, moved, &edited);
+    CHECK_NEAR(rig.x(), 13.0f);
+}
+
+TEST(anInstanceGivesExposedParametersItsOwnValues) {
+    InstanceRig rig;
+    const NodeId writer = rig.def().addNode("attribCreate", "label");
+    CHECK(rig.def().node(writer).hasString("name"));
+    rig.def().node(writer).setString("name", "from the definition");
+    rig.def().node(writer).addTag(exposeTag("title", "name"));
+    rig.def().node(rig.t).setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 100.0f, KeyInterp::linear}});
+    rig.def().node(rig.t).addTag(exposeTag("shift", "tx"));
+    CHECK_NEAR(rig.x(), 10.0f);
+    InstanceNode& node = rig.instance();
+    const auto copied = [&](NodeId id) -> const Node& { return subnetOf(node.network(), 1).network().node(id); };
+
+    node.addSpareFloat("shift", 7.0f);
+    CHECK_NEAR(rig.x(), 17.0f);
+    rig.net.setTime(1.0);
+    CHECK_NEAR(rig.x(), 17.0f);   // its own value, whatever the definition's keys say
+    CHECK(rig.def().node(rig.t).keyframes("tx").size() == 2);
+    rig.def().node(rig.l).setFloat("x2", 20.0f);
+    CHECK_NEAR(rig.x(), 27.0f);   // kept through an edit of the definition
+    node.setKeyframes("shift", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 1.0f, KeyInterp::linear}});
+    CHECK_NEAR(rig.x(), 21.0f);
+    node.setExpression("shift", "ch(\"/D/t/tx\")");
+    CHECK_NEAR(rig.x(), 120.0f);
+    node.removeSpareFloat("shift");
+    CHECK_NEAR(rig.x(), 120.0f);
+    rig.net.setTime(0.5);
+    CHECK_NEAR(rig.x(), 70.0f);   // the definition's keys are back
+
+    node.addSpareString("title", "mine");
+    rig.x();
+    CHECK(copied(writer).getString("name") == "mine");
+    node.followString("title", "from the definition");
+    rig.x();
+    CHECK(node.follows("title") && copied(writer).getString("name") == "from the definition");
+    Network loaded(1);
+    loadNetwork(loaded, saveNetwork(rig.net));
+    const auto& read = static_cast<const InstanceNode&>(subnetOf(loaded, loaded.findNode("S")).network().node(rig.i));
+    CHECK(read.follows("title") && read.isSpareString("title") && read.hasSameStateAs(node));
+    node.setString("title", "again");
+    rig.x();
+    CHECK(!node.follows("title") && copied(writer).getString("name") == "again");
+    CHECK(static_cast<const InstanceNode&>(*node.clone()).getString("title") == "again");
+    CHECK(node.removeSpareString("title") && !node.removeSpareString("title") && !node.hasString("title"));
+}
+
+TEST(instancesNestAndAnInstanceOfItselfIsAnError) {
+    InstanceRig rig;
+    const NodeId e = rig.net.addNode("subnet0", "E");
+    Network& outer = subnetOf(rig.net, e).network();
+    const NodeId inner = outer.addNode(instanceNodeType, "inner");
+    outer.node(inner).setString("source", "/D");
+    outer.setDisplayNode(inner);
+    rig.instance().setString("source", "/E");
+    CHECK_NEAR(rig.x(), 10.0f);
+    rig.def().node(rig.l).setFloat("x2", 12.0f);
+    CHECK_NEAR(rig.x(), 12.0f);
+
+    outer.node(inner).setString("source", "/E");
+    bool refused = false;
+    try {
+        rig.x();
+    } catch (const std::runtime_error& error) {
+        refused = std::string(error.what()).find("contains an instance of itself") != std::string::npos;
+    }
+    CHECK(refused);
+}
+
+TEST(manyInstancesCookOnManyThreads) {
+    InstanceRig rig;
+    const NodeId merge = rig.net.addNode("merge", "all");
+    std::vector<NodeId> holders;
+    for (int k = 0; k < 200; ++k) {
+        const NodeId holder = rig.net.addNode("subnet0", "H" + std::to_string(k));
+        Network& in = subnetOf(rig.net, holder).network();
+        const NodeId node = in.addNode(instanceNodeType, "i");
+        in.node(node).setString("source", "/D");
+        in.setDisplayNode(node);
+        rig.net.connect(holder, merge, k);
+        holders.push_back(holder);
+    }
+    for (int round = 1; round <= 20; ++round) {
+        rig.def().node(rig.l).setFloat("x2", float(round));
+        if (round % 5 == 0) {
+            rig.def().addNode("null", "n" + std::to_string(round));
+        }
+        const GeometryHandle all = rig.net.cook(merge);
+        CHECK(all->pointCount() == 400);
+        for (size_t point = 1; point < 400; point += 2) {
+            CHECK_NEAR(all->x()[point], float(round));
+        }
+    }
+    CHECK(rig.net.indexesConsistent());
+}
+
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).

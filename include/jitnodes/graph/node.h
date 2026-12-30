@@ -246,6 +246,13 @@ public:
     std::vector<std::string> spareRampNames() const { return std::vector<std::string>(spareRamps_.begin(), spareRamps_.end()); }
     bool hasString(const std::string& name) const { return strings_.count(name) != 0; }
 
+    // Spare string parameters: plain text added at run time (what an instance gives an exposed string, instanceNode.h), saved with the node.
+    // Add throws std::runtime_error when the name is taken. A spare ramp is not one of them.
+    void addSpareString(const std::string& name, const std::string& value);
+    bool removeSpareString(const std::string& name);
+    bool isSpareString(const std::string& name) const { return spareStrings_.count(name) != 0; }
+    std::vector<std::string> spareStringNames() const { return std::vector<std::string>(spareStrings_.begin(), spareStrings_.end()); }
+
     // A node path parameter is a string parameter whose text names another node, as worldx() takes it (`../../curve1`, `/Layer1/curve1`; empty:
     // none). It is a link: an edit or a key of that node, or a move of anything around either node, reaches this one, and renaming, grouping
     // and pasting rewrite the text as they do a path in an expression. Network::linkedNode finds the node.
@@ -555,6 +562,7 @@ private:
     LazyContainer<std::set<std::string>> referencedNodes_;
     LazyContainer<std::set<std::string>> spare_;
     LazyContainer<std::set<std::string>> spareRamps_;
+    LazyContainer<std::set<std::string>> spareStrings_;
     std::vector<std::string> tags_;
     bool dirty_ = true;
     bool bypassed_ = false;
