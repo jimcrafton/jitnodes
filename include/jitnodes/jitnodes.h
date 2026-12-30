@@ -29,6 +29,7 @@
 #include "jitnodes/graph/assetLibrary.h"
 #include "jitnodes/graph/history.h"
 #include "jitnodes/graph/imageNode.h"
+#include "jitnodes/graph/editNode.h"
 #include "jitnodes/graph/imageOut.h"
 #include "jitnodes/graph/network.h"
 #include "jitnodes/graph/paramPath.h"

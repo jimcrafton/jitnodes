@@ -358,6 +358,7 @@ void registerBuiltinNodes() {
     registerGasNodes();
     registerFieldNodes();
     registerCurveNodes();
+    registerEditNode();
     registerShapeNodes();
     registerGenerativeNodes();
     registerFluidNodes();

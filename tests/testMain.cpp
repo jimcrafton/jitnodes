@@ -13263,6 +13263,161 @@ TEST(imageDisplayNodeRefusesANodeWithoutAnImage) {
     CHECK(refused);
 }
 
+// ---- the edit node (docs/editNode.md) ----
+
+struct EditRig {
+    Network net{1};
+    NodeId rect = net.addNode("rect", "rect1");
+    NodeId edit = net.addNode("edit", "edit1");
+
+    EditRig() {
+        net.connect(rect, edit);
+        net.setDisplayNode(edit);
+    }
+    EditNode& node() { return static_cast<EditNode&>(net.node(edit)); }
+    GeometryHandle at(double time) {
+        net.setTime(time);
+        return net.cook(edit);
+    }
+    GeometryHandle plain() { return net.cook(rect); }
+    std::size_t count() { return plain()->pointCount(); }
+};
+
+TEST(anEditNodeMovesItsPointsOnTopOfTheInput) {
+    EditRig rig;
+    const std::size_t count = rig.count();
+    CHECK(rig.at(0.0) == rig.plain());   // nothing edited: the input itself
+    rig.node().setOffsets({{1, 5.0f, -3.0f}}, count);
+    for (const float width : {100.0f, 260.0f}) {
+        rig.net.node(rig.rect).setFloat("width", width);
+        const GeometryHandle out = rig.at(0.0);
+        const GeometryHandle in = rig.plain();
+        for (std::size_t i = 0; i < count; ++i) {
+            CHECK_NEAR(out->x()[i], in->x()[i] + (i == 1 ? 5.0f : 0.0f));
+            CHECK_NEAR(out->y()[i], in->y()[i] + (i == 1 ? -3.0f : 0.0f));
+        }
+    }
+    rig.net.node(rig.edit).setFloat("weight", 0.5f);
+    CHECK_NEAR(rig.at(0.0)->x()[1], rig.plain()->x()[1] + 2.5f);
+    rig.net.node(rig.edit).setFloat("weight", 0.0f);
+    CHECK(rig.at(0.0) == rig.plain());
+}
+
+TEST(anEditNodesWeightCanBeKeyed) {
+    EditRig rig;
+    rig.node().setOffsets({{0, 10.0f, 0.0f}}, rig.count());
+    rig.net.node(rig.edit).setKeyframes("weight", {{0.0, 0.0f}, {1.0, 1.0f}});
+    CHECK_NEAR(rig.at(0.25)->x()[0], rig.plain()->x()[0] + 2.5f);
+    CHECK_NEAR(rig.at(1.0)->x()[0], rig.plain()->x()[0] + 10.0f);
+}
+
+TEST(posesAreInterpolatedPointByPointWithTheKeysEase) {
+    EditRig rig;
+    const std::size_t count = rig.count();
+    const float rest = rig.plain()->x()[0], restY = rig.plain()->y()[2];
+    // Poses made out of order, so that their numbers are not in the order of the keys.
+    rig.node().keyOffsets(3.0, {{0, 0.0f, 0.0f}, {2, 0.0f, 40.0f}}, count);
+    rig.node().keyOffsets(1.0, {{0, 10.0f, 0.0f}}, count);
+    rig.node().keyOffsets(2.0, {{0, 20.0f, 0.0f}, {2, 0.0f, 8.0f}}, count);
+    CHECK_NEAR(rig.at(0.0)->x()[0], rest + 10.0f);   // held before the first
+    CHECK_NEAR(rig.at(9.0)->y()[2], restY + 40.0f);  // and after the last
+    CHECK_NEAR(rig.at(9.0)->x()[0], rest);
+    CHECK_NEAR(rig.at(1.0)->y()[2], restY);          // first edited at a later key: at rest in this one
+    CHECK_NEAR(rig.at(1.5)->x()[0], rest + 15.0f);
+    CHECK_NEAR(rig.at(1.5)->y()[2], restY + 4.0f);
+
+    const auto withInterp = [&rig](KeyInterp interp) {
+        std::vector<Keyframe> keys = rig.node().keyframes("pose");
+        keys[0].interp = interp;
+        rig.node().setKeyframes("pose", keys);
+    };
+    withInterp(KeyInterp::constant);
+    CHECK_NEAR(rig.at(1.75)->x()[0], rest + 10.0f);
+    // The share of the way a plain 0 to 1 parameter with the same ease has gone.
+    for (const KeyInterp interp : {KeyInterp::linear, KeyInterp::smooth, KeyInterp::bezier}) {
+        withInterp(interp);
+        std::vector<Keyframe> plain{{1.0, 0.0f, interp}, {2.0, 1.0f, KeyInterp::linear}};
+        const float share = evaluateKeyframes(plain, 1.2);
+        CHECK_NEAR(rig.at(1.2)->x()[0], rest + 10.0f + 10.0f * share);
+        CHECK_NEAR(rig.at(1.2)->y()[2], restY + 8.0f * share);
+    }
+}
+
+TEST(twoKeysWithTheSamePoseHoldItThoughOthersLieBetweenTheirNumbers) {
+    EditRig rig;
+    const std::size_t count = rig.count();
+    const float rest = rig.plain()->x()[0];
+    rig.node().keyOffsets(0.0, {{0, 10.0f, 0.0f}}, count);
+    rig.node().keyOffsets(1.0, {{0, 20.0f, 0.0f}}, count);
+    rig.node().keyOffsets(2.0, {{0, 30.0f, 0.0f}}, count);
+    std::vector<Keyframe> keys = rig.node().keyframes("pose");
+    keys[1].value = keys[2].value;   // what pasting a key makes
+    rig.node().setKeyframes("pose", keys);
+    CHECK_NEAR(rig.at(0.5)->x()[0], rest + 20.0f);
+    CHECK_NEAR(rig.at(1.5)->x()[0], rest + 30.0f);
+    rig.node().keyOffsets(1.0, {{0, 0.0f, 0.0f}}, count);   // editing one of them leaves the other
+    CHECK_NEAR(rig.at(1.0)->x()[0], rest);
+    CHECK_NEAR(rig.at(2.0)->x()[0], rest + 30.0f);
+}
+
+TEST(anEditNodeTellsThatItsInputsPointCountChanged) {
+    EditRig rig;
+    const std::size_t count = rig.count();
+    const NodeId line = rig.net.addNode("line", "line1");
+    rig.node().setOffsets({{1, 5.0f, 0.0f}, {static_cast<uint32_t>(count - 1), 7.0f, 0.0f}}, count);
+    rig.at(0.0);
+    CHECK(!rig.node().countDiffers());
+    rig.net.node(line).setFloat("count", 2.0f);
+    rig.net.connect(line, rig.edit);
+    const GeometryHandle out = rig.at(0.0);
+    CHECK(rig.node().countDiffers() && rig.node().editedPointCount() == count && rig.node().inputPointCount() == 2);
+    CHECK(out->pointCount() == 2);
+    CHECK_NEAR(out->x()[1], rig.net.cook(line)->x()[1] + 5.0f);
+    rig.node().clear();
+    CHECK(rig.at(0.0) == rig.net.cook(line));
+    CHECK(!rig.node().countDiffers() && !rig.node().edited() && rig.node().poses().empty());
+}
+
+TEST(posesAreSavedAndLoaded) {
+    EditRig rig;
+    const std::size_t count = rig.count();
+    rig.node().keyOffsets(0.0, {{0, 10.0f, 1.5f}}, count);
+    rig.node().keyOffsets(1.0, {{3, -4.0f, 0.25f}}, count);
+    rig.net.node(rig.edit).setFloat("weight", 0.75f);
+    Network loaded(1);
+    loadNetwork(loaded, saveNetwork(rig.net));
+    const auto& node = static_cast<const EditNode&>(loaded.node(loaded.findNode("edit1")));
+    CHECK(node.poses().size() == 2 && node.editedPointCount() == count);
+    loaded.setTime(0.5);
+    const GeometryHandle a = loaded.cook(loaded.findNode("edit1"));
+    CHECK(sameGeometry(*a, *rig.at(0.5)));
+    CHECK(node.hasSameStateAs(rig.node()));
+
+    const std::vector<NodeId> copies = pasteNodes(loaded, {copyNode(rig.net, rig.edit)});
+    CHECK(static_cast<const EditNode&>(loaded.node(copies.front())).poses().size() == 2);
+}
+
+TEST(snapshotsShareThePosesThatDidNotChange) {
+    EditRig rig;
+    EditNode::Offsets many;
+    for (uint32_t i = 0; i < 20000; ++i) {
+        many.push_back({i, 1.0f, 2.0f});
+    }
+    rig.node().keyOffsets(0.0, many, 20000);
+    rig.node().keyOffsets(1.0, {{0, 1.0f, 0.0f}}, 20000);
+    const GeometryHandle big = rig.node().poses().front().offsets;
+    const GraphSnapshot before = snapshotNetwork(rig.net);
+    rig.node().keyOffsets(1.0, {{0, 9.0f, 0.0f}}, 20000);
+    const GraphSnapshot after = snapshotNetwork(rig.net, &before);
+    CHECK(!sameGraph(before, after));
+    CHECK(static_cast<const EditNode&>(*after.nodes.at(rig.edit).state).poses().front().offsets == big);
+    CHECK(unsharedBytes(after, &before) < 10000 && unsharedBytes(after) > big->memoryBytes());
+    restoreSnapshot(rig.net, before);
+    CHECK(rig.node().poses().front().offsets == big);
+    CHECK_NEAR(rig.node().offsetsAt(1.0).front().dx, 1.0f);
+    CHECK(sameGraph(before, snapshotNetwork(rig.net)));
+}
+
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).

@@ -170,6 +170,7 @@ void registerParticleNodes();
 void registerGasNodes();
 void registerFieldNodes();
 void registerCurveNodes();
+void registerEditNode();
 void registerShapeNodes();
 void registerGenerativeNodes();
 void registerFluidNodes();
