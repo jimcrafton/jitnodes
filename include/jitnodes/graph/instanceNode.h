@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -104,6 +105,11 @@ private:
     std::shared_ptr<const GraphSnapshot> held_;   // what the copy was last made equal to, the overrides aside
     std::vector<Exposed> exposed_;
     std::vector<Override> overrides_;             // those the copy has now
+    // The last shared cook it took, with its own shape keys: the same geometry again lets a merge keep what it knows of it.
+    GeometryHandle taken_;
+    std::string takenPrefix_;
+    GeometryHandle keyed_;
+    std::optional<double> settledAt_;             // the time the copy's values are at since the cook that took it
     mutable std::mutex travelMutex_;
     mutable Travel travel_;
 };

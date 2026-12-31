@@ -13783,6 +13783,39 @@ TEST(instancesAtOneTimeShareACook) {
     CHECK(rig.net.instanceCooksMade() == made);
 }
 
+TEST(anInstanceGivesTheSameGeometryUntilWhatItShowsChanges) {
+    TimedRig rig;
+    addInstances(rig, 3, [](int, Node&) {});
+    const NodeId last = rig.net.findNode("H2");
+    const auto recooked = [&] {
+        subnetOf(rig.net, last).network().markDirty(1, false);
+        return rig.net.cook(last);
+    };
+    const auto copied = [&] {
+        return subnetOf(static_cast<InstanceNode&>(subnetOf(rig.net, last).network().node(1)).network(), 1).network().node(rig.t).getFloat("tx");
+    };
+    for (int k = 0; k < 3; ++k) {
+        rig.net.cook(rig.net.findNode("H" + std::to_string(k)));
+    }
+    const GeometryHandle first = recooked();
+    CHECK(recooked() == first);
+    rig.net.setTime(6.0 / 24.0);
+    const GeometryHandle later = rig.net.cook(last);
+    CHECK(later != first);
+    CHECK_NEAR(later->x()[0], 6.0f);
+    CHECK_NEAR(copied(), 6.0f);
+    CHECK(recooked() == later);
+    // Settled at another time without a cook, the copy is put back by the next one.
+    subnetOf(rig.net, last).settleInside(3.0 / 24.0);
+    CHECK_NEAR(copied(), 3.0f);
+    CHECK(recooked() == later);
+    CHECK_NEAR(copied(), 6.0f);
+    rig.def().node(rig.l).setFloat("x2", 1.0f);
+    const GeometryHandle edited = rig.net.cook(last);
+    CHECK(edited != later);
+    CHECK_NEAR(edited->x()[1], 7.0f);
+}
+
 TEST(instancesOfADefinitionWithInstancesShareACookAndFollowBoth) {
     TimedRig rig;
     const NodeId e = rig.net.addNode("subnet0", "E");

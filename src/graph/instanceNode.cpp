@@ -273,6 +273,7 @@ void InstanceNode::follow(const std::shared_ptr<const GraphSnapshot>& wanted) {
     if (held_ == wanted) {
         return;
     }
+    settledAt_.reset();
     dropOverrides();
     exposed_.clear();
     Network& copy = network();
@@ -311,6 +312,7 @@ void InstanceNode::settleInside(double time) {
         return;
     }
     bringInLine(static_cast<const SubnetNode&>(network->node(id)));
+    settledAt_.reset();
     SubnetNode::settleInside(innerTime(time));
 }
 
@@ -366,7 +368,10 @@ GeometryHandle InstanceNode::cook(CookContext& ctx, const std::vector<GeometryHa
     bringInLine(source);
     const double time = innerTime(ctx.time);
     const std::string prefix = this->network().keyPrefix();
-    const auto make = [&] { return keyedInside(cookInner(*ctx.network, time, {}, false), prefix); };
+    const auto make = [&] {
+        settledAt_.reset();
+        return keyedInside(cookInner(*ctx.network, time, {}, false), prefix);
+    };
     InstanceCooks& cooks = network->instanceCooks();
     const std::optional<InstanceCooks::Key> key =
         overrides_.empty() && network->parent() == nullptr ? cooks.keyFor(*network, source, time, ctx.network->fps()) : std::nullopt;
@@ -374,8 +379,17 @@ GeometryHandle InstanceNode::cook(CookContext& ctx, const std::vector<GeometryHa
         return make();
     }
     if (const std::optional<InstanceCooks::Made> made = cooks.take(*key)) {
-        SubnetNode::settleInside(time);   // whoever reads the copy finds the values that were drawn
-        return rekeyed(made->geometry, made->prefix, prefix);
+        const bool again = keyed_ != nullptr && taken_ == made->geometry && takenPrefix_ == prefix;
+        if (!again || settledAt_ != time) {
+            SubnetNode::settleInside(time);   // whoever reads the copy finds the values that were drawn
+            settledAt_ = time;
+        }
+        if (!again) {
+            keyed_ = rekeyed(made->geometry, made->prefix, prefix);
+            taken_ = made->geometry;
+            takenPrefix_ = prefix;
+        }
+        return keyed_;
     }
     try {
         const GeometryHandle made = make();

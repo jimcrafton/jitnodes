@@ -49,7 +49,8 @@ An instance cooks its copy at a time of its own, from four parameters. Times and
 ## Shared cooks
 
 `InstanceCooks` (one per root network) keeps geometry by definition, revision and time: instances that show the same frame and have no values of
-their own share one cook. `Network::instanceCooksMade()` counts them.
+their own share one cook. `Network::instanceCooksMade()` counts them. An instance that takes the same shared cook again hands out the very geometry
+it did before, so a merge of thousands of instances keeps the string tables of all but the ones that changed.
 `Network::dropInstanceCooks()` empties it, for a change a revision does not show, such as a font that was installed.
 
 Tests: `instance*` in `tests/testMain.cpp`.
