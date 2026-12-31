@@ -5744,6 +5744,18 @@ TEST(renderNodeAndSplatRendererDrawAdditiveSprites) {
     CHECK(image.pixels[0] == 0u);
     const uint32_t clearOver = image.pixels[25 * 100 + 50];
     CHECK(std::abs(static_cast<int>(clearOver >> 24) - 128) <= 2 && ((clearOver >> 16) & 255u) <= (clearOver >> 24) && (clearOver & 255u) == 0u);
+    // As floats: the same picture within the rounding and the dither of the bytes.
+    const auto agree = [&](const Image& bytes, const FloatImage& floats) {
+        bool same = !floats.linear && floats.width == bytes.width && floats.rgba.size() == bytes.pixels.size() * 4u;
+        for (size_t i = 0; same && i < bytes.pixels.size(); ++i) {
+            const uint32_t px = bytes.pixels[i];
+            const float levels[4] = {static_cast<float>((px >> 16) & 255u), static_cast<float>((px >> 8) & 255u), static_cast<float>(px & 255u), static_cast<float>(px >> 24)};
+            for (size_t c = 0; c < 4; ++c) same = same && std::fabs(floats.rgba[i * 4 + c] * 255.0f - levels[c]) <= 1.01f;
+        }
+        return same;
+    };
+    CHECK(agree(image, renderSplatsFloat(*geo, clear, nullptr)));
+    CHECK(renderSplatsFloat(*geo, clear, nullptr).rgba[(25 * 100 + 50) * 4 + 3] == 0.5f);
     net.node(render).setFloat("additive", 1.0f);
     geo = net.cook(render);
     clear = renderSettingsFromDetails(*geo);
@@ -5751,6 +5763,7 @@ TEST(renderNodeAndSplatRendererDrawAdditiveSprites) {
     image = renderSplats(*geo, clear, nullptr);
     const uint32_t glow = image.pixels[25 * 100 + 50];
     CHECK((image.pixels[0] >> 24) == 0u && (glow >> 24) == ((glow >> 16) & 255u) && (glow >> 24) > 200u);
+    CHECK(agree(image, renderSplatsFloat(*geo, clear, net.pool())));
 
     // y down: a sprite above the window's centre (y = 2) lands in the lower half when minY is the top row.
     net.node(wr).setString("code", "radius = 0.5; alpha = 1; softness = 0; Cd.x = 1; Cd.y = 1; Cd.z = 1; y = 2;");

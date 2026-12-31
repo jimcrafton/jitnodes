@@ -9,6 +9,8 @@
 
 namespace jitnodes {
 
+struct FloatImage;   // geo/floatImage.h
+
 // Pixels are 0xAARRGGBB, row 0 at the top.
 struct Image {
     int width = 0;
@@ -45,6 +47,8 @@ RenderSettings renderSettingsFromDetails(const Geometry& geo, int width = 0, int
 // Draws the points that have a `radius` attribute as sprites (Cd.x/y/z, alpha, softness, aspect, shape as in the editor viewport). Additive
 // rendering sums the sprites in linear light and tone maps the result; otherwise sprites are composited in index order over the background.
 Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPool* pool = nullptr);
+// The same picture as floats, neither rounded nor dithered; its colour is as encoded as the bytes are (`linear` is false).
+FloatImage renderSplatsFloat(const Geometry& geo, const RenderSettings& settings, ThreadPool* pool = nullptr);
 
 // Writes an uncompressed PNG; throws when the file cannot be written. The pixels are premultiplied 0xAARRGGBB. Without `withAlpha` the file is
 // RGB and holds the premultiplied colour as it is (the picture over black); with it the file is RGBA and holds straight (unpremultiplied) colour.

@@ -117,17 +117,24 @@ void FloatImage::convert(bool toLinear, ThreadPool* pool) {
     }
     const size_t stride = static_cast<size_t>(width) * 4u;
     forEachRow(height, pool, [&](size_t y) {
+        float before[4] = {}, after[3] = {};   // of the last pixel converted: a picture is mostly runs of one colour
         for (size_t i = y * stride; i < (y + 1) * stride; i += 4) {
             const float alpha = rgba[i + 3];
             if (alpha <= 0.0f) {
                 continue;
             }
+            if (std::equal(before, before + 4, rgba.data() + i)) {
+                std::copy(after, after + 3, rgba.data() + i);
+                continue;
+            }
+            std::copy(rgba.data() + i, rgba.data() + i + 4, before);
             for (size_t c = 0; c < 3; ++c) {
                 const float straight = rgba[i + c] / alpha;
                 const float sign = straight < 0.0f ? -1.0f : 1.0f;
                 const float magnitude = std::fabs(straight);
                 rgba[i + c] = sign * (toLinear ? srgbToLinear(magnitude) : linearToSrgb(magnitude)) * alpha;
             }
+            std::copy(rgba.data() + i, rgba.data() + i + 3, after);
         }
     });
 }

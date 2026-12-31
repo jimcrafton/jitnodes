@@ -1,5 +1,6 @@
 #include "jitnodes/geo/raster.h"
 
+#include "jitnodes/geo/floatImage.h"
 #include "jitnodes/geo/topology.h"
 
 #include <algorithm>
@@ -362,7 +363,15 @@ RenderSettings renderSettingsFromDetails(const Geometry& geo, int width, int hei
     return s;
 }
 
-Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPool* pool) {
+namespace {
+
+// The sprites and shapes summed or composited, before the background and the tone curve.
+struct SplatPicture {
+    std::vector<float> buf;    // 4 floats a pixel
+    std::vector<float> glow;   // 3 floats a pixel; empty without bloom
+};
+
+SplatPicture drawSplats(const Geometry& geo, const RenderSettings& settings, ThreadPool* pool) {
     const int w = settings.width, h = settings.height;
     const float scaleX = static_cast<float>(w) / (settings.maxX - settings.minX);
     const float scaleY = static_cast<float>(h) / (settings.maxY - settings.minY);
@@ -436,7 +445,9 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
         }
     }
 
-    std::vector<float> buf(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0.0f);
+    SplatPicture picture;
+    std::vector<float>& buf = picture.buf;
+    buf.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0.0f);
     const int bands = pool ? std::clamp(static_cast<int>(pool->concurrency()) * 4, 1, h) : 1;
     auto band = [&](size_t b) {
         const int y0 = static_cast<int>(static_cast<size_t>(h) * b / static_cast<size_t>(bands));
@@ -448,7 +459,7 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
     else for (int b = 0; b < bands; ++b) band(static_cast<size_t>(b));
 
     const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
-    std::vector<float> glow;
+    std::vector<float>& glow = picture.glow;
     if (settings.additive && settings.bloom > 0.0f) {
         glow.resize(pixelCount * 3);
         for (size_t i = 0; i < pixelCount; ++i)
@@ -456,28 +467,40 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
         boxBlur(glow, w, h, static_cast<int>(std::lround(settings.bloomRadius / 3.0f)), pool);
     }
 
+    return picture;
+}
+
+void splatColour(const SplatPicture& picture, const RenderSettings& settings, size_t i, float (&rgb)[3]) {
+    for (size_t c = 0; c < 3; ++c) {
+        float v = picture.buf[i * 4 + c];
+        const float background = settings.transparent ? 0.0f : settings.background[c];
+        if (settings.additive) {
+            if (!picture.glow.empty()) v += settings.bloom * picture.glow[i * 3 + c];
+            const float lit = 1.0f - std::exp(-settings.exposure * v);
+            v = background + lit * (1.0f - background);
+            v = std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / settings.gamma);
+        } else {
+            v += background * (1.0f - picture.buf[i * 4 + 3]);
+        }
+        rgb[c] = v;
+    }
+}
+
+}  // namespace
+
+Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPool* pool) {
+    const int w = settings.width, h = settings.height;
+    const SplatPicture picture = drawSplats(geo, settings, pool);
+    const std::vector<float>& buf = picture.buf;
     Image image;
     image.width = w;
     image.height = h;
-    image.pixels.resize(pixelCount);
-    const float invGamma = 1.0f / settings.gamma;
+    image.pixels.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
     auto finish = [&](size_t row) {
         for (int x = 0; x < w; ++x) {
             const size_t i = row * static_cast<size_t>(w) + static_cast<size_t>(x);
             float rgb[3];
-            for (size_t c = 0; c < 3; ++c) {
-                float v = buf[i * 4 + c];
-                const float background = settings.transparent ? 0.0f : settings.background[c];
-                if (settings.additive) {
-                    if (!glow.empty()) v += settings.bloom * glow[i * 3 + c];
-                    const float lit = 1.0f - std::exp(-settings.exposure * v);
-                    v = background + lit * (1.0f - background);
-                    v = std::pow(std::clamp(v, 0.0f, 1.0f), invGamma);
-                } else {
-                    v += background * (1.0f - buf[i * 4 + 3]);
-                }
-                rgb[c] = v;
-            }
+            splatColour(picture, settings, i, rgb);
             // Dithering hides the banding of slow dark gradients.
             const float dither = (static_cast<float>(pixelHash(static_cast<uint32_t>(x), static_cast<uint32_t>(row)) & 255u) / 255.0f - 0.5f) / 255.0f;
             uint32_t bytes[3];
@@ -493,6 +516,31 @@ Image renderSplats(const Geometry& geo, const RenderSettings& settings, ThreadPo
                 }
             }
             image.pixels[i] = (alpha << 24) | (bytes[0] << 16) | (bytes[1] << 8) | bytes[2];
+        }
+    };
+    if (pool) pool->parallelFor(static_cast<size_t>(h), finish);
+    else for (int y = 0; y < h; ++y) finish(static_cast<size_t>(y));
+    return image;
+}
+
+FloatImage renderSplatsFloat(const Geometry& geo, const RenderSettings& settings, ThreadPool* pool) {
+    const int w = settings.width, h = settings.height;
+    const SplatPicture picture = drawSplats(geo, settings, pool);
+    FloatImage image;
+    image.width = w;
+    image.height = h;
+    image.linear = false;
+    image.rgba.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    auto finish = [&](size_t row) {
+        for (size_t i = row * static_cast<size_t>(w); i < (row + 1) * static_cast<size_t>(w); ++i) {
+            float rgb[3];
+            splatColour(picture, settings, i, rgb);
+            float alpha = 1.0f;
+            if (settings.transparent) {
+                alpha = settings.additive ? std::max({rgb[0], rgb[1], rgb[2]}) : std::clamp(picture.buf[i * 4 + 3], 0.0f, 1.0f);
+            }
+            std::copy(rgb, rgb + 3, image.rgba.begin() + static_cast<std::ptrdiff_t>(i * 4));
+            image.rgba[i * 4 + 3] = alpha;
         }
     };
     if (pool) pool->parallelFor(static_cast<size_t>(h), finish);
