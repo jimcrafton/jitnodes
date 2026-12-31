@@ -13459,6 +13459,7 @@ TEST(anInstanceMakesWhatItsDefinitionMakesAndFollowsIt) {
     CHECK(copy.node(rig.l).cookCount() == lines);
 
     // Nodes and wires added, keys and the time.
+    rig.instance().setFloat("timeMode", 1.0f);
     const NodeId more = rig.def().addNode("transform", "more");
     rig.def().connect(rig.t, more);
     rig.def().setDisplayNode(more);
@@ -13515,6 +13516,7 @@ TEST(anInstanceGivesExposedParametersItsOwnValues) {
     rig.def().node(rig.t).addTag(exposeTag("shift", "tx"));
     CHECK_NEAR(rig.x(), 10.0f);
     InstanceNode& node = rig.instance();
+    node.setFloat("timeMode", 1.0f);
     const auto copied = [&](NodeId id) -> const Node& { return subnetOf(node.network(), 1).network().node(id); };
 
     node.addSpareFloat("shift", 7.0f);
@@ -13597,6 +13599,205 @@ TEST(manyInstancesCookOnManyThreads) {
         }
     }
     CHECK(rig.net.indexesConsistent());
+}
+
+// An InstanceRig whose definition's tx says its frame, 0 to 24.
+struct TimedRig : InstanceRig {
+    TimedRig() {
+        def().node(l).setFloat("x2", 0.0f);
+        def().node(t).setKeyframes("tx", {{0.0, 0.0f, KeyInterp::linear}, {1.0, 24.0f, KeyInterp::linear}});
+    }
+    void set(const char* name, float value) { holder().node(i).setFloat(name, value); }
+    float at(double frame) {
+        net.setTime(frame / 24.0);
+        return x();
+    }
+};
+
+TEST(anInstanceLoopsPlaysOnceOrHoldsAFrame) {
+    TimedRig rig;
+    CHECK(rig.instance().timeMode() == InstanceTime::loop);
+    CHECK_NEAR(rig.instance().lengthInFrames(), 24.0);
+    const auto shows = [&](const std::vector<std::pair<double, float>>& frames) {
+        for (const auto& [frame, wanted] : frames) {
+            CHECK_NEAR(rig.at(frame), wanted);
+            CHECK_NEAR(rig.instance().frameAt(frame), wanted);
+        }
+    };
+    shows({{-1.0, 23.0f}, {0.0, 0.0f}, {5.0, 5.0f}, {23.0, 23.0f}, {24.0, 0.0f}, {30.0, 6.0f}, {240.0, 0.0f}});
+    rig.set("timeMode", 1.0f);
+    shows({{-3.0, 0.0f}, {5.0, 5.0f}, {24.0, 24.0f}, {100.0, 24.0f}});
+    rig.set("timeOffset", 10.0f);
+    shows({{5.0, 0.0f}, {10.0, 0.0f}, {15.0, 5.0f}, {40.0, 24.0f}});
+    rig.set("timeOffset", -10.0f);
+    shows({{0.0, 10.0f}, {14.0, 24.0f}});
+    rig.set("timeMode", 0.0f);
+    shows({{0.0, 10.0f}, {14.0, 0.0f}, {15.0, 1.0f}});
+    rig.set("timeSpeed", 2.0f);
+    shows({{-10.0, 0.0f}, {-8.0, 4.0f}, {2.0, 0.0f}, {3.0, 2.0f}});
+    rig.set("timeMode", 2.0f);
+    rig.set("timeFrame", 7.0f);
+    shows({{0.0, 7.0f}, {13.0, 7.0f}});
+    rig.set("timeFrame", 99.0f);
+    shows({{0.0, 24.0f}});
+}
+
+TEST(anInstancesSpeedAndFrameCanBeKeyed) {
+    TimedRig rig;
+    Node& node = rig.holder().node(rig.i);
+    rig.set("timeMode", 1.0f);
+    // Speed 1 up to frame 4, then 3: frame 6 is 4 + 2 * 3.
+    node.setKeyframes("timeSpeed", {{0.0, 1.0f, KeyInterp::constant}, {4.0 / 24.0, 3.0f, KeyInterp::constant}});
+    CHECK_NEAR(rig.at(3.0), 3.0f);
+    CHECK_NEAR(rig.at(4.0), 4.0f);
+    CHECK_NEAR(rig.at(6.0), 10.0f);
+    rig.set("timeOffset", 2.0f);
+    CHECK_NEAR(rig.at(6.0), 8.0f);
+    rig.set("timeOffset", -2.0f);
+    CHECK_NEAR(rig.at(0.0), 2.0f);
+    // A changed key is seen.
+    node.setKeyframes("timeSpeed", {{0.0, 1.0f, KeyInterp::constant}, {4.0 / 24.0, 2.0f, KeyInterp::constant}});
+    CHECK_NEAR(rig.at(6.0), 10.0f);
+    node.clearAnimation("timeSpeed");
+
+    rig.set("timeMode", 2.0f);
+    node.setKeyframes("timeFrame", {{0.0, 3.0f, KeyInterp::constant}, {0.5, 9.0f, KeyInterp::linear}, {1.0, 11.0f, KeyInterp::linear}});
+    CHECK_NEAR(rig.at(0.0), 3.0f);
+    CHECK_NEAR(rig.at(11.0), 3.0f);
+    CHECK_NEAR(rig.at(12.0), 9.0f);
+    CHECK_NEAR(rig.at(17.0), 9.0f);   // whole frames only
+    CHECK_NEAR(rig.at(18.0), 10.0f);
+    Network loaded(1);
+    loadNetwork(loaded, saveNetwork(rig.net));
+    CHECK(subnetOf(loaded, loaded.findNode("S")).network().node(rig.i).hasSameStateAs(node));
+}
+
+TEST(aDefinitionCanBeGivenALength) {
+    TimedRig rig;
+    CHECK_NEAR(rig.at(30.0), 6.0f);
+    rig.net.node(rig.d).addSpareFloat(definitionLengthParam, 10.0f);
+    CHECK_NEAR(rig.instance().lengthInFrames(), 10.0);
+    CHECK_NEAR(rig.x(), 0.0f);
+    rig.net.node(rig.d).setFloat(definitionLengthParam, 40.0f);
+    CHECK_NEAR(rig.x(), 24.0f);
+    CHECK_NEAR(rig.at(41.0), 1.0f);
+    rig.net.node(rig.d).setFloat(definitionLengthParam, 0.0f);
+    CHECK_NEAR(rig.instance().lengthInFrames(), 24.0);
+    // An animation layer's keys count, and a subnet's inside.
+    const std::uint32_t layer = rig.net.addAnimLayer("more");
+    rig.def().node(rig.t).setLayerKeyframes("ty", layer, {{0.0, 0.0f}, {2.0, 1.0f}});
+    CHECK_NEAR(rig.instance().lengthInFrames(), 48.0);
+}
+
+TEST(anInstanceInADefinitionTakesTheTimeOfTheOneAroundIt) {
+    TimedRig rig;
+    const NodeId e = rig.net.addNode("subnet0", "E");
+    Network& outer = subnetOf(rig.net, e).network();
+    const NodeId inner = outer.addNode(instanceNodeType, "inner");
+    outer.node(inner).setString("source", "/D");
+    outer.node(inner).setFloat("timeSpeed", 2.0f);
+    outer.setDisplayNode(inner);
+    rig.net.node(e).addSpareFloat(definitionLengthParam, 10.0f);
+    rig.instance().setString("source", "/E");
+    CHECK_NEAR(rig.at(3.0), 6.0f);
+    CHECK_NEAR(rig.at(13.0), 6.0f);   // E is back at its frame 3
+    rig.set("timeMode", 2.0f);
+    rig.set("timeFrame", 5.0f);
+    CHECK_NEAR(rig.at(13.0), 10.0f);
+}
+
+TEST(aFollowedParameterRunsAtTheInstancesTime) {
+    TimedRig rig;
+    rig.def().node(rig.t).addTag(exposeTag("shift", "tx"));
+    Node& node = rig.holder().node(rig.i);
+    node.addSpareFloat("shift", 0.0f);
+    node.setExpression("shift", "ch(\"/D/t/tx\")");
+    rig.set("timeOffset", 4.0f);
+    CHECK_NEAR(rig.at(10.0), 6.0f);
+    node.setExpression("shift", "ch(\"/D/t/tx\") + 100");
+    CHECK_NEAR(rig.at(10.0), 110.0f);
+}
+
+TEST(aPlainInstanceRunsAtItsNetworksTime) {
+    TimedRig rig;
+    rig.set("timeOffset", 4.0f);
+    CHECK_NEAR(rig.at(30.0), 2.0f);
+    rig.net.setPlainInstances({rig.instance().uid()});
+    rig.holder().markDirty(rig.i, false);
+    CHECK_NEAR(rig.x(), 24.0f);
+    CHECK(rig.net.plainInstancesRevision() != 0);
+    rig.net.setPlainInstances({});
+    rig.holder().markDirty(rig.i, false);
+    CHECK_NEAR(rig.x(), 2.0f);
+}
+
+// `count` holders of an instance of D, wired into one merge.
+NodeId addInstances(InstanceRig& rig, int count, const std::function<void(int, Node&)>& each) {
+    const NodeId merge = rig.net.addNode("merge", "all");
+    for (int k = 0; k < count; ++k) {
+        const NodeId holder = rig.net.addNode("subnet0", "H" + std::to_string(k));
+        Network& in = subnetOf(rig.net, holder).network();
+        const NodeId node = in.addNode(instanceNodeType, "i");
+        in.node(node).setString("source", "/D");
+        each(k, in.node(node));
+        in.setDisplayNode(node);
+        rig.net.connect(holder, merge, k);
+    }
+    return merge;
+}
+
+TEST(instancesAtOneTimeShareACook) {
+    TimedRig rig;
+    rig.net.setStampAnonymousShapes(true);
+    const NodeId merge = addInstances(rig, 200, [](int k, Node& node) { node.setFloat("timeOffset", float(k % 4)); });
+    for (int frame = 0; frame < 48; ++frame) {
+        rig.net.setTime(double(frame) / 24.0);
+        const GeometryHandle all = rig.net.cook(merge);
+        CHECK(all->pointCount() == 400);
+        std::set<std::string> keys;
+        for (int k = 0; k < 200; ++k) {
+            CHECK_NEAR(all->x()[size_t(k) * 2], float((frame - k % 4 + 24) % 24));
+            keys.insert(all->shapeKey(size_t(k)));
+        }
+        CHECK(keys.size() == 200);
+        CHECK(all->shapeKey(7).compare(0, rig.net.node(rig.net.findNode("H7")).uidText().size() + 1, rig.net.node(rig.net.findNode("H7")).uidText() + "/") == 0);
+        const Node& copied = subnetOf(static_cast<InstanceNode&>(subnetOf(rig.net, rig.net.findNode("H7")).network().node(1)).network(), 1).network().node(rig.t);
+        CHECK_NEAR(copied.getFloat("tx"), float((frame - 3 + 24) % 24));   // the copy holds the values that were drawn
+    }
+    CHECK(rig.net.instanceCooksMade() == 24);
+    CHECK(rig.net.instanceCooksTaken() == 200 * 48 - 24);
+
+    // An edit makes it anew, an instance's own value cooks alone, and so does one that reads its own place.
+    rig.def().node(rig.l).setFloat("x2", 1.0f);
+    CHECK_NEAR(rig.net.cook(merge)->x()[1], 24.0f);
+    CHECK(rig.net.instanceCooksMade() == 28);
+    rig.def().node(rig.t).addTag(exposeTag("shift", "tx"));
+    Node& own = subnetOf(rig.net, rig.net.findNode("H0")).network().node(1);
+    own.addSpareFloat("shift", 500.0f);
+    const GeometryHandle all = rig.net.cook(merge);
+    CHECK_NEAR(all->x()[0], 500.0f);
+    CHECK_NEAR(all->x()[8], 23.0f);
+    const size_t made = rig.net.instanceCooksMade();
+    rig.def().node(rig.t).setExpression("ty", "worldx(\"../l\")");
+    rig.net.cook(merge);
+    CHECK(rig.net.instanceCooksMade() == made);
+}
+
+TEST(instancesOfADefinitionWithInstancesShareACookAndFollowBoth) {
+    TimedRig rig;
+    const NodeId e = rig.net.addNode("subnet0", "E");
+    Network& outer = subnetOf(rig.net, e).network();
+    const NodeId inner = outer.addNode(instanceNodeType, "inner");
+    outer.node(inner).setString("source", "/D");
+    outer.setDisplayNode(inner);
+    const NodeId merge = addInstances(rig, 50, [](int, Node& node) { node.setString("source", "/E"); });
+    rig.net.node(e).addSpareFloat(definitionLengthParam, 24.0f);
+    rig.net.setTime(5.0 / 24.0);
+    CHECK_NEAR(rig.net.cook(merge)->x()[99], 5.0f);
+    CHECK(rig.net.instanceCooksMade() == 2);   // E's and D's
+    rig.def().node(rig.l).setFloat("x2", 3.0f);
+    CHECK_NEAR(rig.net.cook(merge)->x()[99], 8.0f);
+    CHECK(rig.net.instanceCooksMade() == 4);
 }
 
 }  // namespace

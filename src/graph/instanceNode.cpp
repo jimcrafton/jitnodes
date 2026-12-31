@@ -1,10 +1,16 @@
 #include "jitnodes/graph/instanceNode.h"
 
+#include <algorithm>
+#include <cmath>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 
+#include "instanceCooks.h"
 #include "jitnodes/graph/network.h"
+#include "jitnodes/graph/paramPath.h"
 #include "jitnodes/graph/serialize.h"
 
 namespace jitnodes {
@@ -39,6 +45,37 @@ GeometryHandle keyedInside(const GeometryHandle& made, const std::string& prefix
     return keyed ? GeometryHandle(keyed) : made;
 }
 
+// `made` with the start `from` of its shape keys replaced.
+GeometryHandle rekeyed(const GeometryHandle& made, const std::string& from, const std::string& to) {
+    if (!made || !made->hasShapeKeys() || from == to) {
+        return made;
+    }
+    auto keyed = std::make_shared<Geometry>(*made);
+    const AttribArray& old = *made->findAttrib(AttribClass::primitive, shapeKeyAttrib);
+    keyed->removeAttrib(AttribClass::primitive, shapeKeyAttrib);
+    AttribArray& fresh = keyed->attrib(AttribClass::primitive, shapeKeyAttrib, AttribType::string);
+    std::unordered_map<int32_t, int32_t> ids{{0, 0}};
+    for (size_t prim = 0; prim < made->primitiveCount(); ++prim) {
+        const int32_t id = old.ints()[prim];
+        auto known = ids.find(id);
+        if (known == ids.end()) {
+            const std::string& key = old.stringAt(prim);
+            known = ids.emplace(id, fresh.intern(key.compare(0, from.size(), from) == 0 ? to + key.substr(from.size()) : key)).first;
+        }
+        fresh.ints()[prim] = known->second;
+    }
+    return keyed;
+}
+
+// Frames come from seconds and back, so one that should be whole may miss it by a little.
+double wholeWhenNear(double frame) {
+    const double near = std::round(frame);
+    return std::abs(frame - near) < 1e-4 ? near : frame;
+}
+
+// Past this a keyed speed is taken to stay as it is.
+constexpr double kMostTravel = 200000.0;
+
 }  // namespace
 
 bool parseExposeTag(const std::string& tag, std::string& name, std::string& param) {
@@ -56,7 +93,100 @@ bool parseExposeTag(const std::string& tag, std::string& name, std::string& para
 
 std::string exposeTag(const std::string& name, const std::string& param) { return exposePrefix + name + "=" + param; }
 
-InstanceNode::InstanceNode() : AssetNode(instanceNodeType, 0, false) { declareNodePath("source"); }
+InstanceNode::InstanceNode() : AssetNode(instanceNodeType, 0, false) {
+    declareNodePath("source");
+    declareFloat("timeMode", 0.0f);
+    tagParam("timeMode", "choices:Loop,Play once,One frame");
+    tagParam("timeMode", "keys:hold");
+    declareFloat("timeOffset", 0.0f);
+    declareFloat("timeSpeed", 1.0f);
+    tagParam("timeSpeed", "unit:0.01");
+    declareFloat("timeFrame", 0.0f);
+    tagParam("timeFrame", "min:0");
+    tagParam("timeFrame", "keys:hold");   // an editor makes its new keys constant
+}
+
+InstanceTime InstanceNode::timeMode() const {
+    const long mode = std::lround(owner() != nullptr ? owner()->paramValueQuiet(id(), "timeMode") : getFloat("timeMode"));
+    return mode == 1 ? InstanceTime::once : mode == 2 ? InstanceTime::frame : InstanceTime::loop;
+}
+
+double InstanceNode::lengthInFrames() const {
+    const auto [network, id] = definition();
+    if (network == nullptr) {
+        return 0.0;
+    }
+    const auto& source = static_cast<const SubnetNode&>(network->node(id));
+    if (source.isSpare(definitionLengthParam) && source.baseFloat(definitionLengthParam) > 0.0f) {
+        return double(source.baseFloat(definitionLengthParam));
+    }
+    return wholeWhenNear(source.lastKeyTime() * owner()->fps());
+}
+
+double InstanceNode::travelled(double frame) const {
+    const Network& net = *owner();
+    if (!isAnimated("timeSpeed")) {
+        return frame * double(baseFloat("timeSpeed"));
+    }
+    const double fps = net.fps();
+    const auto speedAt = [&](double at) { return double(net.paramValueQuiet(id(), "timeSpeed", at / fps)); };
+    const Network* root = &net;
+    while (root->parent() != nullptr) {
+        root = root->parent();
+    }
+    const std::lock_guard<std::mutex> lock(travelMutex_);
+    const std::shared_ptr<const void> layers = root->sharedAnimLayers();
+    if (travel_.revision != root->touchRevision() || travel_.own != revision() || travel_.fps != fps || travel_.animLayers != layers) {
+        travel_ = Travel{root->touchRevision(), revision(), fps, layers, {0.0}, {0.0}};
+    }
+    const double way = frame < 0.0 ? -1.0 : 1.0;
+    std::vector<double>& reached = frame < 0.0 ? travel_.behind : travel_.ahead;
+    const double distance = std::abs(frame);
+    const size_t whole = size_t(std::floor((std::min)(distance, kMostTravel)));
+    while (reached.size() <= whole) {
+        const double middle = double(reached.size()) - 0.5;
+        reached.push_back(reached.back() + way * speedAt(way * middle));
+    }
+    const double rest = distance - double(whole);
+    return rest > 0.0 ? reached[whole] + way * rest * speedAt(way * (double(whole) + rest * 0.5)) : reached[whole];
+}
+
+double InstanceNode::positionAt(double frame) const {
+    if (owner() == nullptr) {
+        return frame;
+    }
+    const double offset = double(owner()->paramValueQuiet(id(), "timeOffset", frame / owner()->fps()));
+    return wholeWhenNear(travelled(frame) - travelled(offset));
+}
+
+double InstanceNode::frameAt(double frame) const {
+    if (owner() == nullptr) {
+        return frame;
+    }
+    const double length = lengthInFrames();
+    const InstanceTime mode = timeMode();
+    if (mode == InstanceTime::frame) {
+        const double held = (std::max)(0.0, std::floor(double(owner()->paramValueQuiet(id(), "timeFrame", frame / owner()->fps())) + 1e-4));
+        return length > 0.0 ? (std::min)(held, length) : held;
+    }
+    const double position = positionAt(frame);
+    if (mode == InstanceTime::once) {
+        return length > 0.0 ? std::clamp(position, 0.0, length) : (std::max)(0.0, position);
+    }
+    if (length <= 0.0) {
+        return position;
+    }
+    const double into = wholeWhenNear(position - std::floor(position / length) * length);
+    return into >= length ? 0.0 : into;
+}
+
+double InstanceNode::innerTime(double outer) const {
+    if (owner()->isPlainInstance(uid())) {
+        return outer;
+    }
+    const double fps = owner()->fps();
+    return fps > 0.0 ? frameAt(wholeWhenNear(outer * fps)) / fps : outer;
+}
 
 std::pair<const Network*, NodeId> InstanceNode::definition() const {
     if (owner() == nullptr) {
@@ -152,12 +282,44 @@ void InstanceNode::follow(const std::shared_ptr<const GraphSnapshot>& wanted) {
     findExposed(copy, *wanted);
 }
 
+bool InstanceNode::followsParam(const std::string& name, const Exposed& at) const {
+    const std::string& text = expression(name);
+    if (text.empty() || owner() == nullptr || !animLayersOf(name).empty()) {
+        return false;
+    }
+    const std::vector<PathSpan> spans = pathSpansIn(text);
+    if (spans.size() != 1 || spans.front().node || text.substr(0, spans.front().begin) != "ch(\"" || text.substr(spans.front().end) != "\")") {
+        return false;
+    }
+    const std::optional<ParamPath> path = pathOfSpan(text, spans.front());
+    if (!path || path->param != at.param) {
+        return false;
+    }
+    const auto [network, target] = owner()->pathTarget(id(), *path);
+    return network != nullptr && network->node(target).uid() == at.original->uid();
+}
+
+void InstanceNode::bringInLine(const SubnetNode& source) {
+    const StillGuard still(network());
+    follow(source.wholeSnapshot());
+    applyOverrides();
+}
+
+void InstanceNode::settleInside(double time) {
+    const auto [network, id] = definition();
+    if (network == nullptr) {
+        return;
+    }
+    bringInLine(static_cast<const SubnetNode&>(network->node(id)));
+    SubnetNode::settleInside(innerTime(time));
+}
+
 void InstanceNode::applyOverrides() {
     std::vector<Override> wanted;
     for (size_t i = 0; i < exposed_.size(); ++i) {
         const Exposed& at = exposed_[i];
         const Node& node = at.network->node(at.node);
-        if (isSpare(at.name) && node.hasFloat(at.param)) {
+        if (isSpare(at.name) && node.hasFloat(at.param) && !followsParam(at.name, at)) {
             wanted.push_back({i, false, getFloat(at.name), {}});
         } else if (isSpareString(at.name) && !follows(at.name) && node.hasString(at.param)) {
             wanted.push_back({i, true, 0.0f, getString(at.name)});
@@ -201,12 +363,28 @@ GeometryHandle InstanceNode::cook(CookContext& ctx, const std::vector<GeometryHa
             throw std::runtime_error("'" + source.name() + "' contains an instance of itself");
         }
     }
-    {
-        const StillGuard still(this->network());
-        follow(source.wholeSnapshot());
-        applyOverrides();
+    bringInLine(source);
+    const double time = innerTime(ctx.time);
+    const std::string prefix = this->network().keyPrefix();
+    const auto make = [&] { return keyedInside(cookInner(*ctx.network, time, {}, false), prefix); };
+    InstanceCooks& cooks = network->instanceCooks();
+    const std::optional<InstanceCooks::Key> key =
+        overrides_.empty() && network->parent() == nullptr ? cooks.keyFor(*network, source, time, ctx.network->fps()) : std::nullopt;
+    if (!key) {
+        return make();
     }
-    return keyedInside(cookInner(*ctx.network, ctx.time, {}, false), this->network().keyPrefix());
+    if (const std::optional<InstanceCooks::Made> made = cooks.take(*key)) {
+        SubnetNode::settleInside(time);   // whoever reads the copy finds the values that were drawn
+        return rekeyed(made->geometry, made->prefix, prefix);
+    }
+    try {
+        const GeometryHandle made = make();
+        cooks.finish(*key, {made, prefix});
+        return made;
+    } catch (...) {
+        cooks.abandon(*key);
+        throw;
+    }
 }
 
 void registerInstanceNode() {

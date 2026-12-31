@@ -1,5 +1,6 @@
 #include "jitnodes/graph/subnet.h"
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -24,6 +25,31 @@ public:
 template <class T, class... Args>
 void add(const char* typeName, const char* description, Args... args) {
     NodeRegistry::instance().registerType(typeName, [=] { return std::make_unique<T>(args...); }, description);
+}
+
+double lastKeyIn(const GraphSnapshot& graph) {
+    double last = 0.0;
+    for (const auto& [id, snapshot] : graph.nodes) {
+        const Node& node = *snapshot.state;
+        for (const std::string& name : node.floatNames()) {
+            if (!node.isAnimated(name)) {
+                continue;
+            }
+            if (!node.keyframes(name).empty()) {
+                last = std::max(last, node.keyframes(name).back().time);
+            }
+            for (const std::uint32_t layer : node.animLayersOf(name)) {
+                const std::vector<Keyframe>& keys = node.layerKeyframes(name, layer);
+                if (!keys.empty()) {
+                    last = std::max(last, keys.back().time);
+                }
+            }
+        }
+        if (snapshot.child) {
+            last = std::max(last, lastKeyIn(*snapshot.child));
+        }
+    }
+    return last;
 }
 
 }  // namespace
@@ -123,6 +149,31 @@ std::shared_ptr<const GraphSnapshot> SubnetNode::wholeSnapshot() const {
     whole->display = 1;
     whole_ = std::move(whole);
     return whole_;
+}
+
+double SubnetNode::lastKeyTime() const {
+    const std::shared_ptr<const GraphSnapshot> whole = wholeSnapshot();
+    static std::mutex mutex;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (keyed_ != whole) {
+        const std::shared_ptr<const GraphSnapshot>& inside = whole->nodes.at(1).child;
+        lastKeyTime_ = inside ? lastKeyIn(*inside) : 0.0;
+        keyed_ = whole;
+    }
+    return lastKeyTime_;
+}
+
+void SubnetNode::settleInside(double time) {
+    if (!inner_) {
+        return;
+    }
+    const bool previous = inner_->setPropagateToParent(false);
+    if (attachedTo_ != nullptr) {
+        inner_->setFps(attachedTo_->fps());
+    }
+    inner_->setTime(time);
+    inner_->settleParams();
+    inner_->setPropagateToParent(previous);
 }
 
 GeometryHandle SubnetNode::cook(CookContext& ctx, const std::vector<GeometryHandle>& inputs) {

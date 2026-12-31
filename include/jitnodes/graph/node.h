@@ -370,6 +370,9 @@ public:
     // Drops the child network of a node in no network (clone uses it: a clone keeps no child graph). Nothing for other nodes.
     virtual void releaseChildNetwork() {}
     virtual bool childDependsOnTime() const { return false; }
+    // Brings the parameters of everything inside to their values at `time` without cooking anything (Network::settleParams).
+    // @scriptable ignore=true
+    virtual void settleInside(double time) { (void)time; }
     // True for nodes that read the playhead (CookContext::time) themselves, such as a simulation: the network recooks them when the time changes.
     // The answer may depend on the node's parameters.
     virtual bool dependsOnPlayhead() const { return false; }

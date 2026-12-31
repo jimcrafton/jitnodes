@@ -30,4 +30,26 @@ a spare float or spare string `<name>` gives the parameter its own value: the va
 - A string has no expressions. `followString(name, text)` makes the spare string follow: it holds the definition's text for whoever shows it,
   and is not written onto the copy. Setting it to another text ends that. What follows is saved with the node.
 
+## Time
+
+An instance cooks its copy at a time of its own, from four parameters. Times and lengths are in frames.
+
+| Parameter | |
+|---|---|
+| `timeMode` | 0 loop (the default), 1 once (holds the last frame), 2 one frame |
+| `timeOffset` | the frame at which the definition starts; negative starts it further in |
+| `timeSpeed` | keyable; the definition's frames per frame, added up when it is keyed |
+| `timeFrame` | keyable; the frame shown in mode 2 |
+
+- The definition's length (`lengthInFrames`) is the last key inside it (not in the definitions its instances name), or its spare parameter `cycleLength`
+  when that is above 0. A definition without keys has none, and its instances then run at the document's time.
+- An instance inside a definition runs at the time of the instance around it.
+- `Network::setPlainInstances` names definitions whose instances ignore their timing and values, for an editor that shows a definition in place.
+
+## Shared cooks
+
+`InstanceCooks` (one per root network) keeps geometry by definition, revision and time: instances that show the same frame and have no values of
+their own share one cook. `Network::instanceCooksMade()` counts them.
+`Network::dropInstanceCooks()` empties it, for a change a revision does not show, such as a font that was installed.
+
 Tests: `instance*` in `tests/testMain.cpp`.

@@ -33,6 +33,7 @@ public:
     Network* childNetwork() override { return &network(); }
     const Network* childNetwork() const override { return &network(); }
     bool childDependsOnTime() const override { return inner_ && inner_->anyDependsOnTime(); }
+    void settleInside(double time) override;
     void onAttached(Network& owner) override;
     void releaseChildNetwork() override;
 
@@ -52,6 +53,8 @@ public:
     // This subnet as a graph of one node (id 1, its display node) with everything in it, as an instance holds it (instanceNode.h). The same
     // handle is returned until something of it changes, and what did not change is shared with the one before. Any number of threads may ask.
     std::shared_ptr<const GraphSnapshot> wholeSnapshot() const;
+    // The time of the last key in it, on any animation layer, in seconds; 0 without keys after the start. Any number of threads may ask.
+    double lastKeyTime() const;
 
 protected:
     // Cooks the child network at `time` with `externals` as its subnetInput geometry. `refresh` recooks every node that reads `parent.`
@@ -66,6 +69,8 @@ private:
     std::vector<float> lastSpare_;
     std::vector<std::string> lastSpareRamps_;
     mutable std::shared_ptr<const GraphSnapshot> whole_;   // the latest wholeSnapshot
+    mutable std::shared_ptr<const GraphSnapshot> keyed_;   // the one lastKeyTime_ is of
+    mutable double lastKeyTime_ = 0.0;
     bool cooked_ = false;
 };
 

@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "instanceCooks.h"
 #include "jitnodes/core/stackGuard.h"
 #include "jitnodes/jit/fuse.h"
 #include "jitnodes/jit/scalarEval.h"
@@ -241,6 +242,9 @@ void Network::clear() {
     nextId_ = 1;
     if (!parent_) nextUid_ = 1;
     if (!parent_) {
+        plainInstances_.clear();
+        plainRevision_ = 0;
+        instanceCooks_.reset();
         animLayers_ = std::make_shared<const std::vector<AnimLayer>>();
         nextAnimLayerId_ = 1;
         activeAnimLayer_ = 0;
@@ -1287,6 +1291,38 @@ float Network::paramValueQuiet(NodeId id, const std::string& name) const {
 float Network::paramValueQuiet(NodeId id, const std::string& name, double t) const {
     PathVisits visiting;
     return quietParamValue(id, name, t, visiting);
+}
+
+void Network::settleParams() {
+    for (auto& [id, s] : slots_) {
+        evaluateParams(*s.node);
+        s.node->settleInside(time_);
+    }
+}
+
+InstanceCooks& Network::instanceCooks() const {
+    static std::mutex mutex;
+    const std::lock_guard<std::mutex> lock(mutex);
+    std::shared_ptr<InstanceCooks>& cooks = root().instanceCooks_;
+    if (!cooks) {
+        cooks = std::make_shared<InstanceCooks>();
+    }
+    return *cooks;
+}
+
+void Network::dropInstanceCooks() { instanceCooks().clear(); }
+
+size_t Network::instanceCooksMade() const { return instanceCooks().madeCount(); }
+
+size_t Network::instanceCooksTaken() const { return instanceCooks().takenCount(); }
+
+void Network::setPlainInstances(std::set<std::uint32_t> uids) {
+    Network& top = root();
+    if (uids == top.plainInstances_) {
+        return;
+    }
+    top.plainInstances_ = std::move(uids);
+    top.plainRevision_ = top.plainInstances_.empty() ? 0 : Node::freshRevision();
 }
 
 void Network::evaluateParams(Node& n) {

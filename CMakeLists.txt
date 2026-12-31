@@ -88,6 +88,7 @@ add_library(jitnodes STATIC
   src/graph/loopNodes.cpp
   src/graph/subnet.cpp
   src/graph/instanceNode.cpp
+  src/graph/instanceCooks.cpp
   src/graph/serialize.cpp
   src/graph/assetDefinition.cpp
   src/graph/assetLibrary.cpp

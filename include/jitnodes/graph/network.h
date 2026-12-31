@@ -54,6 +54,8 @@ struct NodeTypeInfo {
     std::string help;               // longer help text
 };
 
+class InstanceCooks;
+
 class NodeRegistry {
 public:
     using Creator = std::function<std::unique_ptr<Node>()>;
@@ -399,6 +401,22 @@ public:
     // it are no references of the subnet node at its edge (those of the nodes it copies already are).
     bool isMirror() const { return mirror_ || (parent_ != nullptr && parent_->isMirror()); }
     bool isMirrorEdge() const { return mirror_; }
+
+    // What the instances of the document made, shared among those that would make the same (docs/instances.md); the root's.
+    // @scriptable ignore=true
+    InstanceCooks& instanceCooks() const;
+    // Forgets it, for a change that no revision shows (a font that was installed).
+    void dropInstanceCooks();
+    // How many times an instance cooked its copy, and how many times one took what another had made.
+    size_t instanceCooksMade() const;
+    size_t instanceCooksTaken() const;
+    // The instances, by uid, that show their definition at their network's own time instead of the time they work out: those an editor is
+    // editing in place. View state: neither saved nor kept by undo. The caller marks the nodes dirty.
+    // @scriptable ignore=true
+    void setPlainInstances(std::set<std::uint32_t> uids);
+    bool isPlainInstance(std::uint32_t uid) const { return root().plainInstances_.count(uid) != 0; }
+    // 0 while there are none.
+    std::uint64_t plainInstancesRevision() const { return root().plainRevision_; }
     void setMirror(bool mirror) { mirror_ = mirror; }
     // The uids of the subnets around this network, outermost first, each followed by '/'; the start of every shape key made inside it.
     std::string keyPrefix() const;
@@ -423,6 +441,9 @@ public:
     // to such parameters on other nodes) are invalidated when the time changes. Returns whether any node was.
     bool setTime(double t);
     double time() const { return time_; }
+    // Evaluates every animated parameter of the network and of those inside it at its current time, as a cook of all of it would.
+    // @scriptable ignore=true
+    void settleParams();
     void setFps(double fps) { fps_ = fps; }
     double fps() const { return fps_; }
 
@@ -628,6 +649,9 @@ private:
     NodeId owner_ = invalidNodeId;
     bool propagateToParent_ = true;
     bool mirror_ = false;
+    mutable std::shared_ptr<InstanceCooks> instanceCooks_;   // the root's
+    std::set<std::uint32_t> plainInstances_;                 // the root's
+    std::uint64_t plainRevision_ = 0;
     std::vector<GeometryHandle> externalInputs_;
     double time_ = 0.0;
     double fps_ = 24.0;
