@@ -64,27 +64,57 @@ bool hasCurves(const Geometry& in) {
     return false;
 }
 
-Geometry flattenCurves(const Geometry& in, float tolerance) {
-    if (!hasCurves(in)) return in;
+namespace {
+
+// Of a geometry with indexed primitives, `indexedToo` says whether its indexed curves are flattened as well.
+Geometry flatten(const Geometry& in, float tolerance, bool indexedToo) {
     const float* x = in.x();
     const float* y = in.y();
     tolerance = std::max(tolerance, 1e-4f);
 
     struct At {
-        uint32_t first = 0;   // the cubic segment the sample lies on: its first control point and its end anchor
+        uint32_t first = 0;   // the cubic segment the sample lies on: the places of its first control point and its end anchor
         uint32_t end = 0;
         float t = 0.0f;
         bool curve = false;   // false for the points of a polyline primitive, which keep their position
+        bool listed = false;  // the places are in the vertex list, not in the points
     };
     std::vector<PointSample> samples;
     std::vector<At> at;
     std::vector<Primitive> prims;
     std::vector<uint32_t> srcPrim;
+    std::vector<uint32_t> vertices;
+    std::vector<uint32_t> remap;
+    if (in.hasVertices()) {   // what is not flattened keeps its points, each once
+        std::vector<char> kept(in.pointCount(), 0);
+        for (const Primitive& p : in.primitives()) {
+            if (cubicSegments(p) > 0 && (indexedToo || !p.indexed)) continue;
+            for (const uint32_t i : in.primPoints(p)) kept[i] = 1;
+        }
+        remap.assign(in.pointCount(), 0);
+        for (uint32_t i = 0; i < in.pointCount(); ++i) {
+            if (!kept[i]) continue;
+            remap[i] = static_cast<uint32_t>(samples.size());
+            samples.push_back({i, i, 0.0f});
+        }
+        at.resize(samples.size());
+    }
 
     for (uint32_t pi = 0; pi < in.primitiveCount(); ++pi) {
         const Primitive& p = in.primitives()[pi];
         srcPrim.push_back(pi);
         const uint32_t segments = cubicSegments(p);
+        if (p.indexed && (segments == 0 || !indexedToo)) {
+            Primitive same = p;
+            same.start = static_cast<uint32_t>(vertices.size());
+            for (const uint32_t i : in.primPoints(p)) vertices.push_back(remap[i]);
+            prims.push_back(same);
+            continue;
+        }
+        if (segments == 0 && in.hasVertices()) {
+            prims.push_back({p.count > 0 ? remap[p.start] : 0, p.count, p.closed});
+            continue;
+        }
         if (segments == 0) {
             copyPoints(p, samples, prims);
             prims.back().kind = PrimKind::polyline;
@@ -93,9 +123,8 @@ Geometry flattenCurves(const Geometry& in, float tolerance) {
         }
         const uint32_t start = static_cast<uint32_t>(samples.size());
         for (uint32_t s = 0; s < segments; ++s) {
-            const uint32_t i0 = p.start + 3 * s;
-            const uint32_t i3 = p.start + (3 * s + 3) % p.count;
-            const uint32_t i1 = i0 + 1, i2 = i0 + 2;
+            const uint32_t i0 = in.pointIndex(p, 3 * s), i1 = in.pointIndex(p, 3 * s + 1), i2 = in.pointIndex(p, 3 * s + 2);
+            const uint32_t i3 = in.pointIndex(p, (3 * s + 3) % p.count);
             // |B''| <= 6 * dd, and a chord of n pieces is off by at most |B''| / (8 n^2)
             const float dd = std::max(std::hypot(x[i0] - 2 * x[i1] + x[i2], y[i0] - 2 * y[i1] + y[i2]),
                                       std::hypot(x[i1] - 2 * x[i2] + x[i3], y[i1] - 2 * y[i2] + y[i3]));
@@ -103,13 +132,13 @@ Geometry flattenCurves(const Geometry& in, float tolerance) {
             for (int k = 0; k < n; ++k) {
                 const float t = static_cast<float>(k) / static_cast<float>(n);
                 samples.push_back({i0, i3, t});
-                at.push_back({i0, i3, t, true});
+                at.push_back({p.start + 3 * s, p.start + (3 * s + 3) % p.count, t, true, p.indexed});
             }
         }
         if (!p.closed) {
-            const uint32_t last = p.start + p.count - 1;
+            const uint32_t last = in.pointIndex(p, p.count - 1);
             samples.push_back({last, last, 0.0f});
-            at.push_back({last - 3, last, 1.0f, true});
+            at.push_back({p.start + p.count - 4, p.start + p.count - 1, 1.0f, true, p.indexed});
         }
         prims.push_back({start, static_cast<uint32_t>(samples.size()) - start, p.closed, PrimKind::polyline});
     }
@@ -119,16 +148,31 @@ Geometry flattenCurves(const Geometry& in, float tolerance) {
     float* oy = out.y();
     for (size_t i = 0; i < samples.size(); ++i) {
         if (!at[i].curve) continue;
-        const uint32_t i0 = at[i].first, i1 = i0 + 1, i2 = i0 + 2, i3 = at[i].end;
+        uint32_t i0 = at[i].first, i1 = i0 + 1, i2 = i0 + 2, i3 = at[i].end;
+        if (at[i].listed) {
+            const std::vector<uint32_t>& list = in.vertices();
+            i0 = list[i0], i1 = list[i1], i2 = list[i2], i3 = list[i3];
+        }
         const float t = at[i].t, u = 1.0f - t;
         const float b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
         ox[i] = b0 * x[i0] + b1 * x[i1] + b2 * x[i2] + b3 * x[i3];
         oy[i] = b0 * y[i0] + b1 * y[i1] + b2 * y[i2] + b3 * y[i3];
     }
+    if (!vertices.empty()) out.setVertices(std::move(vertices));
     for (const Primitive& p : prims) out.addPrimitive(p);
     transferPrimAttribs(in, out, srcPrim);
     return out;
 }
+
+bool hasPlainCurves(const Geometry& in) {
+    for (const Primitive& p : in.primitives())
+        if (!p.indexed && cubicSegments(p) > 0) return true;
+    return false;
+}
+
+}  // namespace
+
+Geometry flattenCurves(const Geometry& in, float tolerance) { return hasCurves(in) ? flatten(in, tolerance, true) : in; }
 
 Geometry resamplePolylines(const Geometry& in, size_t count, float spacing) {
     if (hasCurves(in)) return resamplePolylines(flattenCurves(in), count, spacing);
@@ -221,11 +265,18 @@ Geometry copyToPoints(const Geometry& source, const Geometry& targets, float sca
         for (uint32_t i = 0; i < srcCount; ++i) samples.push_back({i, i, 0.0f});
 
     Geometry out = gatherPoints(source, samples);
+    if (source.hasVertices()) {
+        std::vector<uint32_t> vertices;
+        vertices.reserve(source.vertices().size() * targetCount);
+        for (size_t t = 0; t < targetCount; ++t)
+            for (const uint32_t i : source.vertices()) vertices.push_back(i + static_cast<uint32_t>(t * srcCount));
+        out.setVertices(std::move(vertices));
+    }
     std::vector<uint32_t> srcPrim;
     for (size_t t = 0; t < targetCount; ++t) {
         for (uint32_t pi = 0; pi < source.primitiveCount(); ++pi) {
             Primitive p = source.primitives()[pi];
-            p.start += static_cast<uint32_t>(t * srcCount);
+            p.start += static_cast<uint32_t>(t * (p.indexed ? source.vertices().size() : srcCount));
             out.addPrimitive(p);
             srcPrim.push_back(pi);
         }
@@ -342,23 +393,50 @@ Geometry symmetry(const Geometry& in, const SymmetryOptions& o, ThreadPool* pool
     return Geometry::concat(parts, pool);
 }
 
-Geometry blast(const Geometry& in, AttribClass cls, const std::string& group, bool keepGroup) {
-    if (hasCurves(in)) return blast(flattenCurves(in), cls, group, keepGroup);
-    const size_t n = in.pointCount();
-    std::vector<char> keepPoint(n, 1);
-    std::vector<char> keepPrim(in.primitiveCount(), 1);
+namespace {
 
-    if (cls == AttribClass::point) {
-        for (size_t i = 0; i < n; ++i) keepPoint[i] = in.inGroup(AttribClass::point, group, i) == keepGroup;
-    } else {
-        for (size_t pi = 0; pi < in.primitiveCount(); ++pi) {
-            keepPrim[pi] = in.inGroup(AttribClass::primitive, group, pi) == keepGroup;
-            if (keepPrim[pi]) continue;
-            const Primitive& p = in.primitives()[pi];
-            for (uint32_t j = 0; j < p.count; ++j) keepPoint[p.start + j] = 0;
+// The cells, segments or points of an indexed primitive that are left, as the point lists of the primitives they make.
+std::vector<std::vector<uint32_t>> survivorsOf(const Geometry& in, const Primitive& p, const std::vector<char>& keep, bool& closed) {
+    const PrimPoints points = in.primPoints(p);
+    const auto left = [&](uint32_t i) { return keep[points[i % p.count]] != 0; };
+    closed = p.closed;
+    std::vector<std::vector<uint32_t>> out(1);
+    if (const uint32_t cell = cellPoints(p.kind); cell != 0) {
+        for (uint32_t c = 0; c < p.count; c += cell) {
+            bool whole = true;
+            for (uint32_t i = 0; i < cell; ++i) whole = whole && left(c + i);
+            for (uint32_t i = 0; whole && i < cell; ++i) out[0].push_back(points[c + i]);
         }
+        return out;
     }
+    bool all = true;
+    for (uint32_t i = 0; i < p.count; ++i) all = all && left(i);
+    if (all || p.kind == PrimKind::polyline) {
+        closed = p.closed && all;
+        for (uint32_t i = 0; i < p.count; ++i)
+            if (left(i)) out[0].push_back(points[i]);
+        return out;
+    }
+    closed = false;
+    const uint32_t segments = cubicSegments(p);
+    const auto whole = [&](uint32_t s) { return left(3 * s) && left(3 * s + 1) && left(3 * s + 2) && left(3 * s + 3); };
+    uint32_t first = 0;   // of a closed one, the segment after a gap, so that no run is cut where the curve starts
+    while (p.closed && first < segments && whole(first)) ++first;
+    for (uint32_t k = 0; k < segments; ++k) {
+        const uint32_t s = (first + k) % segments;
+        if (!whole(s)) {
+            if (!out.back().empty()) out.emplace_back();
+            continue;
+        }
+        for (uint32_t i = out.back().empty() ? 0 : 1; i < 4; ++i) out.back().push_back(points[(3 * s + i) % p.count]);
+    }
+    return out;
+}
 
+}  // namespace
+
+Geometry removePoints(const Geometry& in, const std::vector<char>& keepPoint, const std::vector<char>& keepPrim) {
+    const size_t n = in.pointCount();
     std::vector<uint32_t> remap(n, 0);
     std::vector<PointSample> samples;
     for (uint32_t i = 0; i < n; ++i) {
@@ -372,6 +450,16 @@ Geometry blast(const Geometry& in, AttribClass cls, const std::string& group, bo
     for (uint32_t pi = 0; pi < in.primitiveCount(); ++pi) {
         if (!keepPrim[pi]) continue;
         const Primitive& p = in.primitives()[pi];
+        if (p.indexed) {
+            bool closed = false;
+            for (std::vector<uint32_t>& points : survivorsOf(in, p, keepPoint, closed)) {
+                if (points.empty()) continue;
+                for (uint32_t& i : points) i = remap[i];
+                out.addIndexedPrimitive(p.kind, points, closed);
+                srcPrim.push_back(pi);
+            }
+            continue;
+        }
         uint32_t survivors = 0, first = 0;
         for (uint32_t j = 0; j < p.count; ++j) {
             if (!keepPoint[p.start + j]) continue;
@@ -385,20 +473,57 @@ Geometry blast(const Geometry& in, AttribClass cls, const std::string& group, bo
     return out;
 }
 
-Geometry extractPrimitives(const Geometry& in, const std::vector<uint32_t>& prims) {
-    std::vector<PointSample> samples;
-    for (uint32_t pi : prims) {
-        const Primitive& p = in.primitives()[pi];
-        for (uint32_t j = 0; j < p.count; ++j) samples.push_back({p.start + j, p.start + j, 0.0f});
+Geometry blast(const Geometry& in, AttribClass cls, const std::string& group, bool keepGroup) {
+    if (hasPlainCurves(in)) return blast(flatten(in, 0.25f, false), cls, group, keepGroup);
+    const size_t n = in.pointCount();
+    std::vector<char> keepPoint(n, 1);
+    std::vector<char> keepPrim(in.primitiveCount(), 1);
+
+    if (cls == AttribClass::point) {
+        for (size_t i = 0; i < n; ++i) keepPoint[i] = in.inGroup(AttribClass::point, group, i) == keepGroup;
+    } else {
+        for (size_t pi = 0; pi < in.primitiveCount(); ++pi) {
+            keepPrim[pi] = in.inGroup(AttribClass::primitive, group, pi) == keepGroup;
+            if (keepPrim[pi]) continue;
+            for (const uint32_t i : in.primPoints(in.primitives()[pi])) keepPoint[i] = 0;
+        }
+        // A point stays while a primitive that stays names it.
+        for (size_t pi = 0; in.hasVertices() && pi < in.primitiveCount(); ++pi) {
+            if (!keepPrim[pi]) continue;
+            for (const uint32_t i : in.primPoints(in.primitives()[pi])) keepPoint[i] = 1;
+        }
     }
-    Geometry out = gatherPoints(in, samples);
-    uint32_t next = 0;
+    return removePoints(in, keepPoint, keepPrim);
+}
+
+Geometry extractPrimitives(const Geometry& in, const std::vector<uint32_t>& prims) {
+    constexpr uint32_t none = ~0u;
+    std::vector<PointSample> samples;
+    std::vector<Primitive> made;
+    std::vector<uint32_t> vertices;
+    std::vector<uint32_t> remap(in.hasVertices() ? in.pointCount() : 0, none);   // of the points indexed primitives name, which stay shared
     for (uint32_t pi : prims) {
         Primitive p = in.primitives()[pi];
-        p.start = next;
-        next += p.count;
-        out.addPrimitive(p);
+        const PrimPoints points = in.primPoints(p);
+        if (p.indexed) {
+            p.start = static_cast<uint32_t>(vertices.size());
+            for (const uint32_t i : points) {
+                if (remap[i] == none) {
+                    remap[i] = static_cast<uint32_t>(samples.size());
+                    samples.push_back({i, i, 0.0f});
+                }
+                vertices.push_back(remap[i]);
+            }
+        } else {
+            const uint32_t from = p.start;
+            p.start = static_cast<uint32_t>(samples.size());
+            for (uint32_t j = 0; j < p.count; ++j) samples.push_back({from + j, from + j, 0.0f});
+        }
+        made.push_back(p);
     }
+    Geometry out = gatherPoints(in, samples);
+    if (!vertices.empty()) out.setVertices(std::move(vertices));
+    for (const Primitive& p : made) out.addPrimitive(p);
     transferPrimAttribs(in, out, prims);
     return out;
 }

@@ -55,22 +55,28 @@ A node's **freeze** flag ([freezeAndBypass.md](freezeAndBypass.md)) does the sam
   rendering the cook it came from, because `render.*` details are saved too.
 - The editor's viewport menu (right click) has **Save geometry...**, which writes the displayed geometry.
 
-## Layout (little endian, version 1.1)
+## Layout (little endian, version 1.2)
 ```
 Header (64 bytes)  0 magic "JNGEO1\0\0"   8 u32 version (major << 16 | minor)   12 u32 0x01020304   16 u32 flags (0)
                    20 u32 sectionCount     24 u64 fileSize    32 u64 XXH64 of bytes [64, fileSize)   40..63 reserved (0)
 Section table      {u32 id, u32 flags (0), u64 offset, u64 byteSize} per section, offsets 64-byte aligned
 1 strings          u32 count, u32 offsets[count + 1], UTF-8 bytes (attribute and detail names)
 2 counts           u64 pointCount, u64 primitiveCount
-3 prims            u64 count, then {u32 start, u32 count, u8 closed, u8 kind, 2 pad} each
+3 prims            u64 count, then {u32 start, u32 count, u8 flags, u8 kind, 2 pad} each;
+                   flags: 1 closed, 2 indexed (1.2); kind: 0 polyline, 1 cubic, 2 triangles, 3 coons, 4 tensor (2 to 4 from 1.2)
 4 attribs          u64 count, then {u32 nameIndex, u8 class, u8 type, 2 pad, u64 count, u64 dataOffset, u64 dataBytes} each
 5 details          u64 count, then {u32 nameIndex, f32 value} each
 6 payload          every attribute as stored in memory: padToLanes(count) elements, zero padded, 64-byte aligned
 7 stringTables     (1.1, only with string attributes) u64 tableCount, then per string attribute
                    {u32 attribIndex, u32 count, u32 offsets[count + 1], UTF-8 bytes, padded to 4}
+8 vertices         (1.2, only with a vertex list) u64 count, then u32 point index each
 ```
 `dataOffset` is relative to the start of section 6. Attributes are listed point class first, each class in name order, so the file
-is deterministic. Section 7 is laid out before section 6, so the payload stays the last thing in the file.
+is deterministic. Sections 7 and 8 are laid out before section 6, so the payload stays the last thing in the file.
+
+The `start` and `count` of an indexed primitive ([indexedPrimitives.md](indexedPrimitives.md)) are places in section 8. Geometry without a
+vertex list has no section 8 and is written as version 1.1, byte for byte as before. A 1.1 reader refuses a file with indexed primitives
+("bad primitive flags").
 
 A string attribute has type byte 2. Its payload is the int32 ids and its table (`attribIndex` is the entry's position in section 4)
 is the attribute's whole `StringTable` in id order, so ids and the table order survive a round trip and a loaded geometry saves to
@@ -84,7 +90,7 @@ with the text of every element; the reader interns it in first-use order, so unu
 ## What the loader checks
 Checksum, magic, byte-order marker, exact file size, zero flags and reserved bytes, every section inside the file and aligned,
 no duplicate sections, string offsets in order, primitive and attribute counts matching `counts`, primitives inside the point
-range, attribute blocks inside the payload and not overlapping (so a small file cannot make many attributes share one large
+range (indexed ones inside the vertex list, every index in it a point, the count one its kind can have, mesh kinds always indexed), attribute blocks inside the payload and not overlapping (so a small file cannot make many attributes share one large
 block), no duplicate attribute names, float point attributes `x` and `y` present (which also bounds `pointCount` by the file
 size). For string attributes: exactly one table per string attribute and none for other attributes, offsets ascending inside the
 section, a count between 1 and 2^24-1, an empty first string, no duplicate strings, valid UTF-8, no trailing bytes, and every id

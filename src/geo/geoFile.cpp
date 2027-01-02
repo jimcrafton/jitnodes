@@ -18,8 +18,7 @@ namespace {
 
 constexpr char magic[8] = {'J', 'N', 'G', 'E', 'O', '1', 0, 0};
 constexpr uint32_t formatMajor = 1;
-constexpr uint32_t formatMinor = 1;
-constexpr uint32_t formatVersion = (formatMajor << 16) | formatMinor;
+constexpr uint32_t formatMinor = 2;   // 1 is written when there is no vertex list: the file is then what 1.1 writes
 constexpr uint32_t endianMarker = 0x01020304;
 constexpr size_t headerSize = 64;
 constexpr size_t sectionEntrySize = 24;
@@ -27,8 +26,12 @@ constexpr size_t alignment = 64;
 constexpr size_t maxSections = 64;
 constexpr uint64_t maxElements = 0x7fffffff;
 
-// stringTables (1.1) exists only when an attribute is a string attribute; the payload stays last in the file.
-enum SectionId : uint32_t { strings = 1, counts = 2, prims = 3, attribs = 4, details = 5, payload = 6, stringTables = 7, sectionTotal = 7 };
+// stringTables (1.1) exists only when an attribute is a string attribute, vertices (1.2) only when the geometry has a vertex list; the payload
+// stays last in the file.
+enum SectionId : uint32_t { strings = 1, counts = 2, prims = 3, attribs = 4, details = 5, payload = 6, stringTables = 7, vertices = 8, sectionTotal = 8 };
+
+// Of a primitive's first flag byte. A reader of 1.1 refuses the second, which it could only read wrongly.
+constexpr uint8_t closedFlag = 1, indexedFlag = 2;
 
 constexpr size_t primEntrySize = 12;
 constexpr size_t attribEntrySize = 32;
@@ -118,11 +121,20 @@ std::vector<uint8_t> saveGeometry(const Geometry& geo) {
     sizes[details] = 8 + detailEntrySize * geo.details().size();
     sizes[payload] = payloadBytes;
     sizes[stringTables] = tablesSize;
+    sizes[vertices] = 8 + 4 * geo.vertices().size();
 
     const bool hasTables = !stringDir.empty();
-    const uint32_t sectionCount = hasTables ? stringTables : payload;
+    std::vector<uint32_t> ids = {strings, counts, prims, attribs, details, payload};
     std::vector<uint32_t> layout = {strings, counts, prims, attribs, details};
-    if (hasTables) layout.push_back(stringTables);
+    if (hasTables) {
+        ids.push_back(stringTables);
+        layout.push_back(stringTables);
+    }
+    if (geo.hasVertices()) {
+        ids.push_back(vertices);
+        layout.push_back(vertices);
+    }
+    const uint32_t sectionCount = static_cast<uint32_t>(ids.size());
     layout.push_back(payload);
 
     size_t offsets[sectionTotal + 1] = {};
@@ -135,12 +147,13 @@ std::vector<uint8_t> saveGeometry(const Geometry& geo) {
 
     std::vector<uint8_t> out(fileSize, 0);
     std::memcpy(out.data(), magic, sizeof(magic));
-    put<uint32_t>(out, 8, formatVersion);
+    put<uint32_t>(out, 8, (formatMajor << 16) | (geo.hasVertices() ? formatMinor : 1));
     put<uint32_t>(out, 12, endianMarker);
     put<uint32_t>(out, 20, sectionCount);
     put<uint64_t>(out, 24, fileSize);
-    for (uint32_t id = strings; id <= sectionCount; ++id) {
-        const size_t entry = headerSize + sectionEntrySize * (id - 1);
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const uint32_t id = ids[i];
+        const size_t entry = headerSize + sectionEntrySize * i;
         put<uint32_t>(out, entry, id);
         put<uint64_t>(out, entry + 8, offsets[id]);
         put<uint64_t>(out, entry + 16, sizes[id]);
@@ -168,7 +181,7 @@ std::vector<uint8_t> saveGeometry(const Geometry& geo) {
         const size_t e = at + 8 + primEntrySize * i;
         put<uint32_t>(out, e, p.start);
         put<uint32_t>(out, e + 4, p.count);
-        out[e + 8] = p.closed ? 1 : 0;
+        out[e + 8] = static_cast<uint8_t>((p.closed ? closedFlag : 0) | (p.indexed ? indexedFlag : 0));
         out[e + 9] = static_cast<uint8_t>(p.kind);
     }
 
@@ -194,6 +207,12 @@ std::vector<uint8_t> saveGeometry(const Geometry& geo) {
         const size_t e = at + 8 + detailEntrySize * d++;
         put<uint32_t>(out, e, nameIndex.at(name));
         put<float>(out, e + 4, value);
+    }
+
+    if (geo.hasVertices()) {
+        at = offsets[vertices];
+        put<uint64_t>(out, at, geo.vertices().size());
+        std::memcpy(out.data() + at + 8, geo.vertices().data(), geo.vertices().size() * 4);
     }
 
     if (hasTables) {
@@ -248,7 +267,7 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
         std::memcpy(&bytes, data + e + 16, 8);
         if (flags != 0) bad("unknown section flags");
         if (offset % alignment != 0 || offset < tableEnd || offset > size || bytes > size - offset) bad("section outside the file");
-        if (id < strings || id > stringTables) continue;
+        if (id < strings || id > sectionTotal) continue;
         if (sections[id].present) bad("duplicate section");
         sections[id] = {data + offset, static_cast<size_t>(bytes), true};
     }
@@ -276,6 +295,16 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
     const uint64_t primCount = sections[counts].get<uint64_t>(8);
     if (pointCount > maxElements || primCount > maxElements) bad("element count too large");
 
+    std::vector<uint32_t> vertexList;
+    if (sections[vertices].present) {
+        const Section& vs = sections[vertices];
+        if (vs.size < 8 || (vs.size - 8) % 4 != 0 || vs.get<uint64_t>(0) != (vs.size - 8) / 4 || vs.size == 8) bad("vertex list does not match its section");
+        vertexList.resize((vs.size - 8) / 4);
+        std::memcpy(vertexList.data(), vs.data + 8, vertexList.size() * 4);
+        for (const uint32_t i : vertexList)
+            if (i >= pointCount) bad("vertex list names a point outside the geometry");
+    }
+
     const Section& primSec = sections[prims];
     if (primSec.size < 8 || primSec.get<uint64_t>(0) != primCount || (primSec.size - 8) / primEntrySize < primCount) bad("primitive table does not match");
     std::vector<Primitive> primitives(static_cast<size_t>(primCount));
@@ -284,10 +313,11 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
         Primitive& p = primitives[i];
         p.start = primSec.get<uint32_t>(e);
         p.count = primSec.get<uint32_t>(e + 4);
-        const uint8_t closed = primSec.data[e + 8], kind = primSec.data[e + 9];
-        if (closed > 1 || kind > static_cast<uint8_t>(PrimKind::cubic)) bad("bad primitive flags");
-        if (static_cast<uint64_t>(p.start) + p.count > pointCount) bad("primitive points outside the geometry");
-        p.closed = closed != 0;
+        const uint8_t flags = primSec.data[e + 8], kind = primSec.data[e + 9];
+        if (flags > (closedFlag | indexedFlag) || kind > static_cast<uint8_t>(PrimKind::tensor)) bad("bad primitive flags");
+        p.closed = (flags & closedFlag) != 0;
+        p.indexed = (flags & indexedFlag) != 0;
+        if (static_cast<uint64_t>(p.start) + p.count > (p.indexed ? vertexList.size() : pointCount)) bad("primitive points outside the geometry");
         p.kind = static_cast<PrimKind>(kind);
     }
 
@@ -378,7 +408,12 @@ Geometry loadGeometry(const uint8_t* data, size_t size) {
 
     Geometry geo;
     geo.resizePoints(static_cast<size_t>(pointCount));
-    for (const Primitive& p : primitives) geo.addPrimitive(p);
+    if (!vertexList.empty()) geo.setVertices(std::move(vertexList));
+    for (const Primitive& p : primitives) {
+        const std::string problem = p.indexed || cellPoints(p.kind) != 0 ? geo.primitiveProblem(p) : std::string();
+        if (!problem.empty()) bad(problem);
+        geo.addPrimitive(p);
+    }
     for (size_t i = 0; i < entries.size(); ++i) {
         const AttribEntry& a = entries[i];
         AttribArray& array = geo.attrib(a.cls, std::string(a.name), a.type);

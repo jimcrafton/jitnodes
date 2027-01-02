@@ -7682,8 +7682,9 @@ bool sameBits(const Geometry& a, const Geometry& b) {
     if (a.pointCount() != b.pointCount() || a.primitiveCount() != b.primitiveCount() || a.details().size() != b.details().size()) return false;
     for (size_t i = 0; i < a.primitiveCount(); ++i) {
         const Primitive &p = a.primitives()[i], &q = b.primitives()[i];
-        if (p.start != q.start || p.count != q.count || p.closed != q.closed || p.kind != q.kind) return false;
+        if (p.start != q.start || p.count != q.count || p.closed != q.closed || p.kind != q.kind || p.indexed != q.indexed) return false;
     }
+    if (a.vertices() != b.vertices()) return false;
     for (auto l = a.details().begin(), r = b.details().begin(); l != a.details().end(); ++l, ++r)
         if (l->first != r->first || std::memcmp(&l->second, &r->second, 4) != 0) return false;
     for (AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
@@ -13849,6 +13850,339 @@ TEST(instancesOfADefinitionWithInstancesShareACookAndFollowBoth) {
 }  // namespace
 
 // With arguments only the tests whose name contains one of them run (case matters).
+namespace {
+
+// Two triangles on a square, whose diagonal a line and a curve use as well, after a plain line of two points.
+Geometry sharedSample() {
+    Geometry g;
+    g.resizePoints(8);
+    const float xs[] = {-5, -4, 0, 10, 10, 0, 3, 7}, ys[] = {0, 0, 0, 0, 10, 10, 4, 6};
+    for (size_t i = 0; i < 8; ++i) {
+        g.x()[i] = xs[i];
+        g.y()[i] = ys[i];
+    }
+    g.addPrimitive({0, 2, false});
+    g.addIndexedPrimitive(PrimKind::triangles, {2, 3, 4, 2, 4, 5});
+    g.addIndexedPrimitive(PrimKind::polyline, {2, 4, 5}, true);
+    g.addIndexedPrimitive(PrimKind::cubic, {2, 6, 7, 4});
+    g.attrib(AttribClass::primitive, "id", AttribType::int32).ints()[3] = 30;
+    return g;
+}
+
+// Two patches that share one edge: four points.
+Geometry patches(PrimKind kind) {
+    const uint32_t cell = cellPoints(kind);
+    Geometry g;
+    std::vector<uint32_t> points;
+    for (uint32_t i = 0; i < cell; ++i) points.push_back(i);
+    for (uint32_t i = 0; i < cell; ++i) points.push_back(i < 4 ? 9 - i : cell + i - 4);   // its first edge is the other's third, turned round
+    g.resizePoints(2 * cell - 4);
+    for (size_t i = 0; i < g.pointCount(); ++i) g.x()[i] = static_cast<float>(i);
+    g.addIndexedPrimitive(kind, points);
+    return g;
+}
+
+std::vector<uint32_t> pointsOf(const Geometry& g, size_t prim) {
+    std::vector<uint32_t> out;
+    for (const uint32_t i : g.primPoints(g.primitives()[prim])) out.push_back(i);
+    return out;
+}
+
+using Points = std::vector<uint32_t>;
+
+template <typename F>
+bool refused(const F& call) {
+    try {
+        call();
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+    return false;
+}
+
+double fastest(const std::function<void()>& work) {
+    double best = 1e9;
+    for (int i = 0; i < 15; ++i) {
+        const auto from = std::chrono::steady_clock::now();
+        work();
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    }
+    return best;
+}
+
+}  // namespace
+
+TEST(indexedPrimitivesShareTheirPoints) {
+    const Geometry g = sharedSample();
+    CHECK(g.pointCount() == 8 && g.primitiveCount() == 4 && g.vertices().size() == 13);
+    CHECK(pointsOf(g, 0) == Points({0, 1}));
+    CHECK(pointsOf(g, 1) == Points({2, 3, 4, 2, 4, 5}));
+    CHECK(pointsOf(g, 2) == Points({2, 4, 5}));
+    CHECK(pointsOf(g, 3) == Points({2, 6, 7, 4}));
+    for (const Primitive& p : g.primitives()) {
+        const PrimPoints points = g.primPoints(p);
+        CHECK(points.size() == p.count && points.front() == g.pointIndex(p, 0) && points.back() == g.pointIndex(p, p.count - 1));
+        for (uint32_t i = 0; i < p.count; ++i) CHECK(points[i] == g.pointIndex(p, i));
+    }
+    for (PrimKind kind : {PrimKind::coons, PrimKind::tensor}) {
+        const Geometry mesh = patches(kind);
+        CHECK(mesh.primitiveCount() == 1 && mesh.primitives()[0].count == 2 * cellPoints(kind));
+        CHECK(mesh.pointIndex(mesh.primitives()[0], cellPoints(kind)) == 9 && mesh.pointIndex(mesh.primitives()[0], cellPoints(kind) + 3) == 6);
+    }
+}
+
+TEST(indexedPrimitivesAreValidated) {
+    Geometry g;
+    g.resizePoints(20);
+    const auto add = [&g](PrimKind kind, size_t count, bool closed = false, uint32_t last = 0) {
+        Points points(count, 0);
+        if (count > 0) points.back() = last;
+        return !refused([&] { g.addIndexedPrimitive(kind, points, closed); });
+    };
+    CHECK(add(PrimKind::polyline, 1) && !add(PrimKind::polyline, 0) && !add(PrimKind::polyline, 2, false, 20));
+    CHECK(add(PrimKind::cubic, 4) && add(PrimKind::cubic, 6, true) && !add(PrimKind::cubic, 5) && !add(PrimKind::cubic, 4, true));
+    CHECK(add(PrimKind::triangles, 6) && !add(PrimKind::triangles, 4) && !add(PrimKind::triangles, 3, true) && !add(PrimKind::triangles, 3, false, 99));
+    CHECK(add(PrimKind::coons, 12) && !add(PrimKind::coons, 16) && add(PrimKind::tensor, 32) && !add(PrimKind::tensor, 12));
+    CHECK(g.primitiveCount() == 6 && g.vertices().size() == 1 + 4 + 6 + 6 + 12 + 32);  // a refused one leaves nothing
+    CHECK(refused([&] { g.addPrimitive({0, 3, false, PrimKind::triangles}); }));
+    CHECK(refused([&] { g.addPrimitive({60, 3, false, PrimKind::polyline, true}); }));
+    Geometry plain;
+    plain.resizePoints(3);
+    CHECK(refused([&] { plain.addPrimitive(g.primitives()[0]); }));  // copied without its vertex list
+    CHECK(!plain.hasVertices() && !refused([&] { plain.resizePoints(1); }));
+    Geometry shared = sharedSample();
+    CHECK(refused([&] { shared.resizePoints(7); }) && shared.pointCount() == 8);
+    CHECK(refused([&] { shared.setVertices({0, 1}); }));
+}
+
+TEST(appendAndConcatOffsetIndices) {
+    const Geometry g = sharedSample(), mesh = patches(PrimKind::coons);
+    Geometry plain;
+    plain.resizePoints(3);
+    plain.addPrimitive({0, 3, true});
+    const std::vector<const Geometry*> parts = {&plain, &g, &mesh, &g};
+    Geometry sequential;
+    for (const Geometry* part : parts) sequential.append(*part);
+    CHECK(pointsOf(sequential, 0) == Points({0, 1, 2}) && pointsOf(sequential, 1) == Points({3, 4}));
+    CHECK(pointsOf(sequential, 2) == Points({5, 6, 7, 5, 7, 8}));
+    CHECK(sequential.pointIndex(sequential.primitives()[5], 0) == 11 && pointsOf(sequential, 9) == Points({33, 37, 38, 35}));
+    ThreadPool pool(3);
+    for (ThreadPool* p : {static_cast<ThreadPool*>(nullptr), &pool}) CHECK(sameGeometry(Geometry::concat(parts, p), sequential));
+
+    Geometry twice = g;
+    twice.append(g);
+    CHECK(twice.primitiveCount() == 8 && pointsOf(twice, 6) == Points({10, 12, 13}) && pointsOf(g, 2) == Points({2, 4, 5}));
+    CHECK(Geometry::concat({&g, &plain}).verticesHandle() == g.verticesHandle());  // nothing to offset
+    CHECK(!Geometry::concat({&plain, &plain}).hasVertices());
+}
+
+TEST(copiesShareTheVertexListUntilOneChanges) {
+    const Geometry g = sharedSample();
+    Geometry copy = g;
+    CHECK(copy.verticesHandle() == g.verticesHandle() && sameGeometry(copy, g));
+    CHECK(copy.unsharedBytes(g) + g.vertices().size() * 4 <= copy.memoryBytes());
+    copy.x()[2] = 1.0f;
+    CHECK(copy.verticesHandle() == g.verticesHandle());
+    copy.addIndexedPrimitive(PrimKind::polyline, {0, 7});
+    CHECK(copy.verticesHandle() != g.verticesHandle() && g.vertices().size() == 13 && copy.vertices().size() == 15);
+
+    Geometry other = g;
+    Points list = g.vertices();
+    std::swap(list[1], list[2]);
+    other.setVertices(list);
+    CHECK(!sameGeometry(other, g));
+    list = g.vertices();
+    other.setVertices(list);
+    CHECK(sameGeometry(other, g));
+}
+
+TEST(removingPointsRenumbersAndDropsCells) {
+    const Geometry g = sharedSample();
+    const auto without = [](const Geometry& in, const Points& gone) {
+        std::vector<char> keep(in.pointCount(), 1);
+        for (const uint32_t i : gone) keep[i] = 0;
+        return removePoints(in, keep, std::vector<char>(in.primitiveCount(), 1));
+    };
+    Geometry left = without(g, {0, 3});
+    CHECK(left.pointCount() == 6 && left.primitiveCount() == 4);
+    CHECK(pointsOf(left, 0) == Points({0}));
+    CHECK(pointsOf(left, 1) == Points({1, 2, 3}));  // the other triangle is gone
+    CHECK(pointsOf(left, 2) == Points({1, 2, 3}) && left.primitives()[2].closed);
+    CHECK(pointsOf(left, 3) == Points({1, 4, 5, 2}) && left.findAttrib(AttribClass::primitive, "id")->ints()[3] == 30);
+
+    left = without(g, {2});  // both triangles and the curve's only segment
+    CHECK(left.primitiveCount() == 2 && pointsOf(left, 1) == Points({3, 4}) && !left.primitives()[1].closed);
+
+    for (PrimKind kind : {PrimKind::coons, PrimKind::tensor}) {
+        const Geometry mesh = patches(kind);
+        const uint32_t cell = cellPoints(kind);
+        CHECK(without(mesh, {0}).primitives()[0].count == cell && without(mesh, {0}).pointIndex(without(mesh, {0}).primitives()[0], 0) == 8);
+        CHECK(without(mesh, {cell}).primitives()[0].count == cell);
+        CHECK(without(mesh, {9}).primitiveCount() == 0);  // a shared corner
+    }
+
+    Geometry path;  // three segments, of which the middle one goes
+    path.resizePoints(10);
+    path.addIndexedPrimitive(PrimKind::cubic, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+    path.addIndexedPrimitive(PrimKind::cubic, {0, 1, 2, 3, 4, 5, 6, 7, 8}, true);
+    path.attrib(AttribClass::primitive, "id", AttribType::int32).ints()[0] = 5;
+    left = without(path, {4});
+    CHECK(left.primitiveCount() == 3 && pointsOf(left, 0) == Points({0, 1, 2, 3}) && pointsOf(left, 1) == Points({5, 6, 7, 8}));
+    CHECK(left.findAttrib(AttribClass::primitive, "id")->ints()[1] == 5);
+    CHECK(pointsOf(left, 2) == Points({5, 6, 7, 0, 1, 2, 3}) && !left.primitives()[2].closed);
+}
+
+TEST(blastKeepsPointsThatOtherPrimitivesShare) {
+    Geometry g = sharedSample();
+    g.attrib(AttribClass::primitive, "group.cut", AttribType::int32).ints()[1] = 1;  // the triangles
+    Geometry left = blast(g, AttribClass::primitive, "cut", false);
+    CHECK(left.primitiveCount() == 3 && left.pointCount() == 7);  // only point 3 was theirs alone
+    CHECK(pointsOf(left, 1) == Points({2, 3, 4}) && pointsOf(left, 2) == Points({2, 5, 6, 3}) && left.primitives()[2].kind == PrimKind::cubic);
+    left = blast(g, AttribClass::primitive, "cut", true);
+    CHECK(left.primitiveCount() == 1 && left.pointCount() == 4 && pointsOf(left, 0) == Points({0, 1, 2, 0, 2, 3}));
+}
+
+TEST(copiesAndExtractsKeepPointsShared) {
+    const Geometry g = sharedSample();
+    Geometry targets;
+    targets.resizePoints(3);
+    targets.x()[2] = 100.0f;
+    const Geometry copies = copyToPoints(g, targets, 1.0f, 0.0f);
+    CHECK(copies.pointCount() == 24 && copies.primitiveCount() == 12 && pointsOf(copies, 10) == Points({18, 20, 21}));
+    CHECK_NEAR(copies.x()[20], 110.0f);
+    const Geometry some = extractPrimitives(g, {3, 0, 2});
+    CHECK(some.pointCount() == 7 && pointsOf(some, 0) == Points({0, 1, 2, 3}) && pointsOf(some, 1) == Points({4, 5}) && pointsOf(some, 2) == Points({0, 3, 6}));
+    CHECK_NEAR(some.y()[6], 10.0f);
+
+    const Geometry flat = flattenCurves(g);
+    CHECK(!hasCurves(flat) && flat.primitiveCount() == 4 && flat.primitives()[1].kind == PrimKind::triangles);
+    CHECK(flat.pointIndex(flat.primitives()[1], 0) == flat.pointIndex(flat.primitives()[2], 0));
+    const Primitive& curve = flat.primitives()[3];
+    CHECK(!curve.indexed && curve.count >= 2);
+    CHECK_NEAR(flat.x()[flat.pointIndex(curve, 0)], 0.0f);
+    CHECK_NEAR(flat.y()[flat.pointIndex(curve, curve.count - 1)], 10.0f);
+}
+
+TEST(geoFileKeepsIndexedPrimitives) {
+    Geometry g = sharedSample();
+    g.append(patches(PrimKind::coons));
+    g.append(patches(PrimKind::tensor));
+    AttribArray& label = g.attrib(AttribClass::point, "label", AttribType::string);
+    label.ints()[1] = label.intern("b");
+    const std::vector<uint8_t> bytes = saveGeometry(g);
+    CHECK(bytes[8] == 2 && bytes[10] == 1);
+    const Geometry back = loadGeometry(bytes.data(), bytes.size());
+    CHECK(sameGeometry(back, g) && back.vertices() == g.vertices() && saveGeometry(back) == bytes);
+
+    CHECK(saveGeometry(sampleGeometry())[8] == 1);  // without a vertex list it is the 1.1 file it was
+
+    const Geometry small = sharedSample();
+    const std::vector<uint8_t> good = saveGeometry(small);
+    for (size_t length = 0; length < good.size(); ++length) CHECK(loadFails(good, length));
+    const auto patched = [&good](size_t at, uint32_t value) {
+        std::vector<uint8_t> changed = good;
+        std::memcpy(changed.data() + at, &value, 4);
+        refreshChecksum(changed);
+        return loadFails(changed, changed.size());
+    };
+    const size_t prims = sectionAt(good, 3) + 8, list = sectionAt(good, 7);  // vertices is the seventh entry: there are no string tables
+    CHECK(!patched(list + 8, 7) && patched(list + 8, 8) && patched(list, 12) && patched(list, 0xffffffffu));
+    CHECK(patched(prims + 12, 8) && patched(prims + 12 + 4, 5) && patched(prims + 12 + 8, 2 << 8));  // past the list, a count, not indexed
+    size_t rejected = 0;
+    for (size_t i = 64; i < good.size(); ++i) {
+        for (const uint8_t value : {uint8_t(0x00), uint8_t(0x02), uint8_t(0x7f), uint8_t(0xff)}) {
+            std::vector<uint8_t> mutated = good;
+            mutated[i] = value;
+            refreshChecksum(mutated);
+            try {
+                const Geometry loaded = loadGeometry(mutated.data(), mutated.size());
+                for (const Primitive& p : loaded.primitives()) CHECK(loaded.primitiveProblem(p).empty());
+            } catch (const std::runtime_error&) {
+                ++rejected;
+            }
+        }
+    }
+    CHECK(rejected > 200);
+}
+
+TEST(graphsKeepIndexedPrimitivesAndSnapshotsShareTheirList) {
+    Network net;
+    const NodeId id = net.addNode("geometry");
+    const auto shape = std::make_shared<const Geometry>(sharedSample());
+    net.node(id).setGeometryParam("geometry", shape);
+    const std::string text = saveNetwork(net);
+    CHECK(text.find("vertices") != std::string::npos);
+    Network loaded;
+    loadNetwork(loaded, text);
+    const GeometryHandle back = loaded.node(loaded.nodeIds()[0]).geometryParam("geometry");
+    CHECK(sameGeometry(*back, *shape) && saveNetwork(loaded) == text);
+    const auto fails = [&net](const std::string& from, const std::string& to) {
+        std::string changed = saveNetwork(net, true, true);
+        const size_t at = changed.find(from);
+        CHECK(at != std::string::npos);
+        changed.replace(at, from.size(), to);
+        Network other;
+        return refused([&] { loadNetwork(other, changed); });
+    };
+    CHECK(fails("\"vertices\":[2", "\"vertices\":[9") && fails("\"vertices\":[2", "\"vertices\":[2.5"));
+
+    const GraphSnapshot before = snapshotNetwork(net);
+    auto moved = std::make_shared<Geometry>(*shape);
+    moved->x()[2] = 3.0f;
+    net.node(id).setGeometryParam("geometry", moved);
+    const GraphSnapshot after = snapshotNetwork(net, &before);
+    CHECK(net.node(id).geometryParam("geometry")->verticesHandle() == shape->verticesHandle());
+    CHECK(!sameGraph(before, after));
+    auto relinked = std::make_shared<Geometry>(*moved);
+    Points list = relinked->vertices();
+    std::swap(list[3], list[5]);
+    relinked->setVertices(list);
+    net.node(id).setGeometryParam("geometry", relinked);
+    CHECK(!sameGraph(after, snapshotNetwork(net, &after)));  // only the list differs
+}
+
+TEST(transformsAndWranglesMoveASharedPointOnce) {
+    Network net;
+    const NodeId shape = net.addNode("geometry"), transform = net.addNode("transform"), wrangle = net.addNode("wrangle");
+    net.node(shape).setGeometryParam("geometry", std::make_shared<const Geometry>(sharedSample()));
+    net.node(transform).setFloat("tx", 100.0f);
+    net.node(wrangle).setString("code", "y = x + y > 119 ? y + 40 : y;");
+    net.connect(shape, transform);
+    net.connect(transform, wrangle);
+    const GeometryHandle moved = net.cook(transform);
+    CHECK(moved->pointCount() == 8 && moved->hasVertices());
+    CHECK_NEAR(moved->x()[4], 110.0f);
+    const GeometryHandle out = net.cook(wrangle);
+    CHECK_NEAR(out->y()[out->pointIndex(out->primitives()[1], 2)], 50.0f);
+    CHECK_NEAR(out->y()[out->pointIndex(out->primitives()[1], 4)], 50.0f);
+    CHECK_NEAR(out->y()[out->pointIndex(out->primitives()[2], 1)], 50.0f);
+    CHECK_NEAR(out->y()[out->pointIndex(out->primitives()[3], 3)], 50.0f);
+}
+
+TEST(plainGeometryPaysNothingForIndexedPrimitives) {
+    static_assert(sizeof(Primitive) == 12, "the flag fits in what was padding");
+    constexpr uint32_t prims = 20000, each = 20;
+    Geometry g;
+    g.resizePoints(prims * each);
+    for (uint32_t i = 0; i < prims; ++i) g.addPrimitive({i * each, each, false});
+    for (const Geometry& made : {Geometry::concat({&g, &g}), flattenCurves(g), extractPrimitives(g, {0, 5})}) CHECK(!made.hasVertices());
+    const float* x = g.x();
+    volatile float sink = 0.0f;
+    const double direct = fastest([&] {
+        float sum = 0.0f;
+        for (const Primitive& p : g.primitives())
+            for (uint32_t i = 0; i < p.count; ++i) sum += x[p.start + i];
+        sink = sum;
+    });
+    const double through = fastest([&] {
+        float sum = 0.0f;
+        for (const Primitive& p : g.primitives())
+            for (const uint32_t i : g.primPoints(p)) sum += x[i];
+        sink = sum;
+    });
+    CHECK(through < 3.0 * direct + 0.0005);  // wide, for a busy machine
+}
+
 int main(int argc, char** argv) {
     int failed = 0;
     size_t ran = 0;

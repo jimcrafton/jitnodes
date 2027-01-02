@@ -164,7 +164,8 @@ json5::value writeAssets(json5::builder& b, const std::set<std::string>& types) 
 json5::value writeNode(json5::builder& b, const Network& net, NodeId id, bool withInputs = true, bool withGraph = true);
 
 // {"points": n, "prims": [[start, count, closed, kind]], "attribs"/"primAttribs": [{"name": n, "values": [floats]}], "ints"/"primInts": the same
-// with integers, "detail": {name: value}}; empty sections are left out. Attribute names are values, not keys: the JSON5 reader rejects keys
+// with integers, "detail": {name: value}}; empty sections are left out. With indexed primitives there is "vertices": [point indices], and their
+// entry in "prims" has a fifth number, 1: start and count are then places in that list. Attribute names are values, not keys: the JSON5 reader rejects keys
 // such as "n.x".
 json5::value writeGeometry(json5::builder& b, const Geometry& g) {
     b.push_object();
@@ -176,9 +177,15 @@ json5::value writeGeometry(json5::builder& b, const Geometry& g) {
         b += json5::value(static_cast<double>(p.count));
         b += json5::value(p.closed ? 1.0 : 0.0);
         b += json5::value(static_cast<double>(p.kind));
+        if (p.indexed) b += json5::value(1.0);
         b += b.pop();
     }
     b["prims"] = b.pop();
+    if (g.hasVertices()) {
+        b.push_array();
+        for (const uint32_t i : g.vertices()) b += json5::value(static_cast<double>(i));
+        b["vertices"] = b.pop();
+    }
     for (AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
         const bool point = cls == AttribClass::point;
         for (AttribType type : {AttribType::float32, AttribType::int32, AttribType::string}) {
@@ -663,14 +670,34 @@ GeometryHandle readGeometry(const json5::value& v, const std::string& what) {
     if (pointCount < 0 || pointCount > 1e8) fail(what + " has a bad point count");
     auto g = std::make_shared<Geometry>();
     g->resizePoints(static_cast<size_t>(pointCount));
+    json5::value vertices;
+    if (member(v, "vertices", vertices)) {
+        const json5::array_view list(vertices);
+        if (!list.is_valid()) fail(what + ".vertices must be an array");
+        std::vector<uint32_t> indices;
+        indices.reserve(list.size());
+        for (const json5::value& item : list) {
+            const double index = requireNumber(item, what + ".vertices");
+            if (!(index >= 0 && index < pointCount) || index != std::floor(index)) fail(what + ".vertices names a point it does not have");
+            indices.push_back(static_cast<uint32_t>(index));
+        }
+        g->setVertices(std::move(indices));
+    }
     json5::value prims;
     if (member(v, "prims", prims)) {
         const json5::array_view list(prims);
         if (!list.is_valid()) fail(what + ".prims must be an array");
         for (const json5::value& item : list) {
-            const std::vector<double> f = requireNumbers(item, 4, what + " primitive");
-            if (f[0] < 0 || f[1] < 0 || f[0] + f[1] > pointCount || (f[3] != 0 && f[3] != 1)) fail(what + " has a bad primitive");
-            g->addPrimitive({static_cast<uint32_t>(f[0]), static_cast<uint32_t>(f[1]), f[2] != 0, static_cast<PrimKind>(static_cast<int>(f[3]))});
+            const bool indexed = json5::array_view(item).size() == 5;
+            const std::vector<double> f = requireNumbers(item, indexed ? 5 : 4, what + " primitive");
+            if (f[0] < 0 || f[1] < 0 || f[0] + f[1] > (indexed ? static_cast<double>(g->vertices().size()) : pointCount) || f[3] != std::floor(f[3]) || f[3] < 0 ||
+                f[3] > static_cast<double>(PrimKind::tensor) || (indexed && f[4] != 1)) {
+                fail(what + " has a bad primitive");
+            }
+            const Primitive p{static_cast<uint32_t>(f[0]), static_cast<uint32_t>(f[1]), f[2] != 0, static_cast<PrimKind>(static_cast<int>(f[3])), indexed};
+            const std::string problem = p.indexed || cellPoints(p.kind) != 0 ? g->primitiveProblem(p) : std::string();
+            if (!problem.empty()) fail(what + ": " + problem);
+            g->addPrimitive(p);
         }
     }
     struct Section {

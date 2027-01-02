@@ -25,8 +25,14 @@ void transferPrimAttribs(const Geometry& src, Geometry& dst, const std::vector<u
 // True when any primitive is a (well formed) cubic curve.
 bool hasCurves(const Geometry& in);
 // Replaces every cubic primitive by a polyline that stays within `tolerance` (geometry units) of the curve. Anchors keep their attributes, the
-// points in between lerp them along the segment, handles disappear. Polyline primitives pass through untouched.
+// points in between lerp them along the segment, handles disappear. Polyline primitives pass through untouched. An indexed curve becomes a
+// polyline with points of its own; the other indexed primitives keep theirs.
 Geometry flattenCurves(const Geometry& in, float tolerance = 0.25f);
+
+// `in` without the points and primitives whose entry in `keepPoint` or `keepPrim` is 0. What is left of a primitive keeps its attributes: a
+// polyline its other points, an indexed curve its whole segments (each run of them a primitive), a mesh its whole cells; one with nothing left
+// goes. The vertex list is renumbered. Curves that are not indexed come out as polylines of their points: flatten them first, as blast does.
+Geometry removePoints(const Geometry& in, const std::vector<char>& keepPoint, const std::vector<char>& keepPrim);
 
 // The polyline operations below flatten curves first.
 Geometry resamplePolylines(const Geometry& in, size_t count, float spacing);

@@ -18,8 +18,21 @@ namespace jitnodes {
 // points (n segments); a closed one has 3n, and the last segment returns to the first anchor. Handles are ordinary points, so nodes that move
 // points (transform, wrangle, noise) move them with their anchors, and a point attribute on an anchor can ride on its handles too. Nodes that
 // only understand polylines flatten curves first (flattenCurves).
+// The mesh kinds are always indexed, and one primitive holds any number of cells: triangles (3 points each), coons (Coons patches, 12 points
+// each in the order of PDF's type 6 shadings: round the edge, corner, two handles, corner, ...) and tensor (tensor-product patches, 16 points
+// each in the order of type 7: the same 12, then the four inner ones). See docs/indexedPrimitives.md.
 // @scriptable
-enum class PrimKind : uint8_t { polyline, cubic };
+enum class PrimKind : uint8_t { polyline, cubic, triangles, coons, tensor };
+
+// The points of one cell of a mesh kind; 0 for polylines and cubics.
+inline uint32_t cellPoints(PrimKind kind) {
+    switch (kind) {
+        case PrimKind::triangles: return 3;
+        case PrimKind::coons: return 12;
+        case PrimKind::tensor: return 16;
+        default: return 0;
+    }
+}
 
 // What Geometry::concat made of the string tables of its parts, for the next merge. A table keeps the strings of parts that are gone until they
 // are more than half of it.
@@ -33,12 +46,50 @@ struct MergedTables {
     std::map<std::pair<AttribClass, std::string>, Column> columns;
 };
 
+// Read a primitive's points with Geometry::primPoints or pointIndex: `start` is a place in the points, or for an indexed primitive one in the
+// geometry's vertex list, which holds the indices of its points.
 // @scriptable ignore=true
 struct Primitive {
     uint32_t start = 0;
     uint32_t count = 0;
     bool closed = false;
     PrimKind kind = PrimKind::polyline;
+    bool indexed = false;
+};
+
+// The point indices of one primitive, in order; valid until the geometry is modified.
+// @scriptable ignore=true
+class PrimPoints {
+public:
+    // @scriptable ignore=true
+    class Iterator {
+    public:
+        Iterator(const uint32_t* list, uint32_t at) : list_(list), at_(at) {}
+        uint32_t operator*() const { return list_ != nullptr ? list_[at_] : at_; }
+        Iterator& operator++() {
+            ++at_;
+            return *this;
+        }
+        bool operator!=(const Iterator& o) const { return at_ != o.at_; }
+        bool operator==(const Iterator& o) const { return at_ == o.at_; }
+
+    private:
+        const uint32_t* list_;
+        uint32_t at_;
+    };
+
+    PrimPoints(const uint32_t* list, uint32_t start, uint32_t count) : list_(list), start_(start), count_(count) {}
+    uint32_t size() const { return count_; }
+    bool empty() const { return count_ == 0; }
+    uint32_t operator[](uint32_t i) const { return list_ != nullptr ? list_[start_ + i] : start_ + i; }
+    uint32_t front() const { return (*this)[0]; }
+    uint32_t back() const { return (*this)[count_ - 1]; }
+    Iterator begin() const { return Iterator(list_, start_); }
+    Iterator end() const { return Iterator(list_, start_ + count_); }
+
+private:
+    const uint32_t* list_;   // the vertex list; null for a primitive that owns consecutive points
+    uint32_t start_, count_;
 };
 
 // Segment count of a cubic primitive; 0 when its point count does not fit the layout above.
@@ -83,6 +134,7 @@ public:
 
     size_t pointCount() const { return pointCount_; }
     size_t paddedPointCount() const { return padToLanes(pointCount_); }
+    // Throws std::runtime_error when it would cut off a point an indexed primitive names (removePoints in topology.h takes points away).
     void resizePoints(size_t n);
 
     size_t primitiveCount() const { return primitives_.size(); }
@@ -92,8 +144,33 @@ public:
     // memoryBytes without the columns (and string tables) that `other` holds under the same name.
     // @scriptable ignore=true
     size_t unsharedBytes(const Geometry& other) const;
+    // Throws std::runtime_error for an indexed primitive, or one of a mesh kind, that primitiveProblem refuses.
     void addPrimitive(const Primitive& p);
     const std::vector<Primitive>& primitives() const { return primitives_; }
+
+    // Indexed primitives (docs/indexedPrimitives.md): several can name the same point. Geometry without any has no vertex list.
+    // Adds one that names `points`, after whose indices and count are checked (std::runtime_error).
+    // @scriptable ignore=true
+    void addIndexedPrimitive(PrimKind kind, const std::vector<uint32_t>& points, bool closed = false);
+    bool hasVertices() const { return vertices_ != nullptr; }
+    // The point indices that indexed primitives start and count in; empty when there are none.
+    // @scriptable ignore=true
+    const std::vector<uint32_t>& vertices() const;
+    // Shared by copies of the geometry until one of them changes its list; null when there is none.
+    // @scriptable ignore=true
+    std::shared_ptr<const std::vector<uint32_t>> verticesHandle() const { return vertices_; }
+    // For readers and nodes that build a whole list first and then add the primitives with addPrimitive.
+    // @scriptable ignore=true
+    void setVertices(std::vector<uint32_t> vertices);
+    // The index of the primitive's i-th point.
+    // @scriptable ignore=true
+    uint32_t pointIndex(const Primitive& prim, uint32_t i) const { return prim.indexed ? (*vertices_)[prim.start + i] : prim.start + i; }
+    // @scriptable ignore=true
+    PrimPoints primPoints(const Primitive& prim) const { return PrimPoints(prim.indexed ? vertices_->data() : nullptr, prim.start, prim.count); }
+    // Why `p` does not fit this geometry: points or vertices outside it, a count its kind cannot have, a mesh kind that is not indexed. Empty
+    // when it does.
+    // @scriptable ignore=true
+    std::string primitiveProblem(const Primitive& p) const;
 
     size_t count(AttribClass cls) const { return cls == AttribClass::point ? pointCount() : primitiveCount(); }
     size_t paddedCount(AttribClass cls) const { return padToLanes(count(cls)); }
@@ -175,7 +252,10 @@ private:
     std::map<std::string, AttribArray> pointAttribs_;
     std::map<std::string, AttribArray> primAttribs_;
     std::vector<Primitive> primitives_;
+    std::shared_ptr<std::vector<uint32_t>> vertices_;   // changed only when no other geometry has it
     std::map<std::string, float> detail_;
+
+    void addVertices(const std::vector<uint32_t>& more, size_t pointBase);
 };
 
 using GeometryHandle = std::shared_ptr<const Geometry>;

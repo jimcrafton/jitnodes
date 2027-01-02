@@ -1,5 +1,6 @@
 #include "jitnodes/geo/geometry.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -11,11 +12,74 @@ Geometry::Geometry() {
 }
 
 void Geometry::resizePoints(size_t n) {
+    if (n < pointCount_ && vertices_ != nullptr) {
+        for (const Primitive& p : primitives_) {
+            if (!p.indexed) continue;
+            for (const uint32_t i : primPoints(p))
+                if (i >= n) throw std::runtime_error("point " + std::to_string(i) + " belongs to an indexed primitive and cannot be cut off");
+        }
+    }
     for (auto& [name, array] : pointAttribs_) array.resize(n);
     pointCount_ = n;
 }
 
+const std::vector<uint32_t>& Geometry::vertices() const {
+    static const std::vector<uint32_t> none;
+    return vertices_ != nullptr ? *vertices_ : none;
+}
+
+void Geometry::setVertices(std::vector<uint32_t> vertices) {
+    vertices_ = vertices.empty() ? nullptr : std::make_shared<std::vector<uint32_t>>(std::move(vertices));
+    for (const Primitive& p : primitives_) {
+        const std::string problem = p.indexed ? primitiveProblem(p) : std::string();
+        if (!problem.empty()) throw std::runtime_error(problem);
+    }
+}
+
+void Geometry::addVertices(const std::vector<uint32_t>& more, size_t pointBase) {
+    if (vertices_ == nullptr) vertices_ = std::make_shared<std::vector<uint32_t>>();
+    else if (vertices_.use_count() > 1) vertices_ = std::make_shared<std::vector<uint32_t>>(*vertices_);
+    const size_t at = vertices_->size();
+    vertices_->insert(vertices_->end(), more.begin(), more.end());
+    if (pointBase != 0) {
+        for (size_t i = at; i < vertices_->size(); ++i) (*vertices_)[i] += static_cast<uint32_t>(pointBase);
+    }
+}
+
+std::string Geometry::primitiveProblem(const Primitive& p) const {
+    const uint64_t end = static_cast<uint64_t>(p.start) + p.count;
+    const uint32_t cell = cellPoints(p.kind);
+    if (!p.indexed) {
+        if (cell != 0) return "a mesh primitive must be indexed";
+        return end > pointCount_ ? "a primitive has points outside the geometry" : "";
+    }
+    if (end > vertices().size()) return "an indexed primitive goes past the end of the vertex list";
+    if (p.count == 0) return "an indexed primitive has no points";
+    if (cell != 0 && p.count % cell != 0) return "a mesh primitive has " + std::to_string(p.count) + " points, not a multiple of " + std::to_string(cell);
+    if (cell != 0 && p.closed) return "a mesh primitive cannot be closed";
+    if (p.kind == PrimKind::cubic && cubicSegments(p) == 0) return "an indexed curve cannot have " + std::to_string(p.count) + " points";
+    for (const uint32_t i : primPoints(p))
+        if (i >= pointCount_) return "an indexed primitive names point " + std::to_string(i) + ", and there are " + std::to_string(pointCount_);
+    return "";
+}
+
+void Geometry::addIndexedPrimitive(PrimKind kind, const std::vector<uint32_t>& points, bool closed) {
+    const size_t before = vertices().size();
+    addVertices(points, 0);
+    try {
+        addPrimitive({static_cast<uint32_t>(before), static_cast<uint32_t>(points.size()), closed, kind, true});
+    } catch (...) {
+        if (before == 0) vertices_ = nullptr;
+        else vertices_->resize(before);
+        throw;
+    }
+}
+
 void Geometry::addPrimitive(const Primitive& p) {
+    if (p.indexed || cellPoints(p.kind) != 0) {
+        const std::string problem = primitiveProblem(p);
+        if (!problem.empty()) throw std::runtime_error(problem);
+    }
     primitives_.push_back(p);
     for (auto& [name, array] : primAttribs_) array.resize(primitives_.size());
 }
@@ -194,8 +258,13 @@ void Geometry::append(const Geometry& other) {
         for (const auto& [name, array] : other.attribMap(cls)) attribLike(cls, name, array);
 
     resizePoints(pointBase + other.pointCount_);
+    const size_t vertexBase = vertices().size();
+    if (other.vertices_ != nullptr) {
+        if (vertices_ == nullptr && pointBase == 0) vertices_ = other.vertices_;
+        else addVertices(*other.vertices_, pointBase);
+    }
     for (Primitive p : other.primitives_) {
-        p.start += static_cast<uint32_t>(pointBase);
+        p.start += static_cast<uint32_t>(p.indexed ? vertexBase : pointBase);
         primitives_.push_back(p);
     }
     for (auto& [name, array] : primAttribs_) array.resize(primitives_.size());
@@ -209,20 +278,35 @@ Geometry Geometry::concat(const std::vector<const Geometry*>& parts, ThreadPool*
     Geometry out;
     size_t totalPoints = 0;
     size_t totalPrims = 0;
+    size_t totalVertices = 0;
     for (const Geometry* g : parts) {
+        totalVertices += g->vertices().size();
         totalPoints += g->pointCount_;
         totalPrims += g->primitives_.size();
     }
 
     out.primitives_.reserve(totalPrims);
+    struct VertexCopy {
+        const std::vector<uint32_t>* src;
+        size_t at, pointBase;
+    };
+    std::vector<VertexCopy> vertexCopies;
     size_t pointBase = 0;
+    size_t vertexBase = 0;
     for (const Geometry* g : parts) {
         for (Primitive p : g->primitives_) {
-            p.start += static_cast<uint32_t>(pointBase);
+            p.start += static_cast<uint32_t>(p.indexed ? vertexBase : pointBase);
             out.primitives_.push_back(p);
         }
+        if (g->vertices_ != nullptr) {
+            vertexCopies.push_back({g->vertices_.get(), vertexBase, pointBase});
+            if (pointBase == 0 && g->vertices_->size() == totalVertices) out.vertices_ = g->vertices_;   // the only list, as it is
+        }
+        vertexBase += g->vertices().size();
         pointBase += g->pointCount_;
     }
+    if (out.vertices_ != nullptr) vertexCopies.clear();
+    else if (totalVertices > 0) out.vertices_ = std::make_shared<std::vector<uint32_t>>(totalVertices);
     out.resizePoints(totalPoints);
 
     for (AttribClass cls : {AttribClass::point, AttribClass::primitive})
@@ -286,18 +370,25 @@ Geometry Geometry::concat(const std::vector<const Geometry*>& parts, ThreadPool*
     }
 
     auto run = [&](size_t i) {
+        if (i >= copies.size()) {
+            const VertexCopy& v = vertexCopies[i - copies.size()];
+            std::transform(v.src->begin(), v.src->end(), out.vertices_->begin() + static_cast<std::ptrdiff_t>(v.at),
+                           [&v](uint32_t point) { return point + static_cast<uint32_t>(v.pointBase); });
+            return;
+        }
         Copy& c = copies[i];
         if (c.src->type() == AttribType::string) c.dst->copyIds(c.offset, *c.src, *c.remap);
         else c.dst->copyFrom(c.offset, *c.src);
     };
-    if (pool && copies.size() > 1) pool->parallelFor(copies.size(), run);
+    const size_t jobs = copies.size() + vertexCopies.size();
+    if (pool && jobs > 1) pool->parallelFor(jobs, run);
     else
-        for (size_t i = 0; i < copies.size(); ++i) run(i);
+        for (size_t i = 0; i < jobs; ++i) run(i);
     return out;
 }
 
 size_t Geometry::memoryBytes() const {
-    size_t bytes = primitives_.capacity() * sizeof(Primitive);
+    size_t bytes = primitives_.capacity() * sizeof(Primitive) + (vertices_ != nullptr ? vertices_->capacity() * sizeof(uint32_t) : 0);
     for (const std::map<std::string, AttribArray>* map : {&pointAttribs_, &primAttribs_}) {
         for (const auto& entry : *map) {
             const AttribArray& a = entry.second;
@@ -315,6 +406,7 @@ size_t Geometry::unsharedBytes(const Geometry& other) const {
         return 0;
     }
     size_t bytes = primitives_.capacity() * sizeof(Primitive);
+    if (vertices_ != nullptr && vertices_ != other.vertices_) bytes += vertices_->capacity() * sizeof(uint32_t);
     for (const AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
         const std::map<std::string, AttribArray>& theirs = other.attribMap(cls);
         for (const auto& [name, column] : attribMap(cls)) {
@@ -338,8 +430,9 @@ bool sameGeometry(const Geometry& a, const Geometry& b) {
     for (size_t i = 0; i < a.primitiveCount(); ++i) {
         const Primitive& p = a.primitives()[i];
         const Primitive& q = b.primitives()[i];
-        if (p.start != q.start || p.count != q.count || p.closed != q.closed || p.kind != q.kind) return false;
+        if (p.start != q.start || p.count != q.count || p.closed != q.closed || p.kind != q.kind || p.indexed != q.indexed) return false;
     }
+    if (a.verticesHandle() != b.verticesHandle() && a.vertices() != b.vertices()) return false;
     for (AttribClass cls : {AttribClass::point, AttribClass::primitive}) {
         const auto& left = a.attribs(cls);
         const auto& right = b.attribs(cls);
