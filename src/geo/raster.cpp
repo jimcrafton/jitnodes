@@ -422,13 +422,14 @@ SplatPicture drawSplats(const Geometry& geo, const RenderSettings& settings, Thr
         const float* xs = g.x();
         const float* ys = g.y();
         for (const Primitive& p : g.primitives()) {
-            if (!p.closed || p.count < 3) continue;
-            const size_t first = p.start;
+            const PrimPoints points = g.primPoints(p);
+            if (!p.closed || points.size() < 3) continue;   // meshes are never closed: not drawn here
+            const size_t first = points.front();
             const float a = std::clamp(channel(alpha, first, 1.0f), 0.0f, 1.0f);
             if (!(a > 0.0f)) continue;
-            Shape s{shapeX.size(), p.count, channel(red, first, 1.0f), channel(green, first, 1.0f), channel(blue, first, 1.0f), a, 1e30f, -1e30f, 1e30f, -1e30f};
-            for (uint32_t i = 0; i < p.count; ++i) {
-                const float sx = (xs[first + i] - settings.minX) * scaleX, sy = rowOf(ys[first + i]);
+            Shape s{shapeX.size(), points.size(), channel(red, first, 1.0f), channel(green, first, 1.0f), channel(blue, first, 1.0f), a, 1e30f, -1e30f, 1e30f, -1e30f};
+            for (const uint32_t i : points) {
+                const float sx = (xs[i] - settings.minX) * scaleX, sy = rowOf(ys[i]);
                 shapeX.push_back(sx);
                 shapeY.push_back(sy);
                 s.minX = std::min(s.minX, sx);

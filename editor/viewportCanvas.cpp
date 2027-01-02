@@ -6,6 +6,7 @@
 #include <cstring>
 #include <functional>
 #include <thread>
+#include <vector>
 
 #include "drawText.h"
 #include "newui/mouse_constants.h"
@@ -31,6 +32,22 @@ std::string stepLabel(double step) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "grid %g", step);
     return buf;
+}
+
+// The lines a primitive is shown with: its points in order, or the outline of every cell of a mesh.
+void eachOutline(const PrimPoints& points, const Primitive& prim, const std::function<void(const std::vector<uint32_t>&, bool closed)>& draw) {
+    if (points.empty()) return;
+    const uint32_t cell = cellPoints(prim.kind);
+    if (cell == 0) {
+        draw({points.begin(), points.end()}, prim.closed);
+        return;
+    }
+    std::vector<uint32_t> ring;
+    for (uint32_t from = 0; from < points.size(); from += cell) {
+        ring.clear();
+        for (uint32_t i = 0; i < std::min(cell, 12u); ++i) ring.push_back(points[from + i]);
+        draw(ring, true);
+    }
 }
 
 }  // namespace
@@ -226,15 +243,17 @@ void ViewportCanvas::paint(BLContext& ctx) {
                 ctx.stroke_line(p.x, p.y, q.x, q.y);
             };
             for (const Primitive& prim : geo->primitives()) {
-                if (prim.count < 2) continue;
-                size_t previous = prim.start;
-                for (uint32_t i = static_cast<uint32_t>(stride);; i += static_cast<uint32_t>(stride)) {
-                    const uint32_t at = std::min<uint32_t>(i, prim.count - 1);
-                    segment(previous, prim.start + at);
-                    previous = prim.start + at;
-                    if (at == prim.count - 1) break;
-                }
-                if (prim.closed) segment(previous, prim.start);
+                eachOutline(geo->primPoints(prim), prim, [&](const std::vector<uint32_t>& points, bool closed) {
+                    if (points.size() < 2) return;
+                    size_t previous = points.front();
+                    for (size_t i = stride;; i += stride) {
+                        const size_t at = std::min(i, points.size() - 1);
+                        segment(previous, points[at]);
+                        previous = points[at];
+                        if (at == points.size() - 1) break;
+                    }
+                    if (closed) segment(previous, points.front());
+                });
             }
         } else {
             ctx.set_stroke_width(1.5f);
@@ -243,17 +262,18 @@ void ViewportCanvas::paint(BLContext& ctx) {
             size_t primIndex = 0;
             for (const Primitive& prim : geo->primitives()) {
                 ++primIndex;
-                if (prim.count == 0) continue;
                 BLPath single;
                 BLPath& path = primValues ? single : all;
-                for (uint32_t i = 0; i < prim.count; i += static_cast<uint32_t>(stride)) {
-                    const Vec s = screenOf(prim.start + i);
-                    if (i == 0) path.move_to(s.x, s.y);
-                    else path.line_to(s.x, s.y);
-                }
-                const Vec last = screenOf(prim.start + prim.count - 1);
-                if (prim.closed) path.close();
-                else path.line_to(last.x, last.y);
+                eachOutline(geo->primPoints(prim), prim, [&](const std::vector<uint32_t>& points, bool closed) {
+                    for (size_t i = 0; i < points.size(); i += stride) {
+                        const Vec s = screenOf(points[i]);
+                        if (i == 0) path.move_to(s.x, s.y);
+                        else path.line_to(s.x, s.y);
+                    }
+                    const Vec last = screenOf(points.back());
+                    if (closed) path.close();
+                    else path.line_to(last.x, last.y);
+                });
                 if (primValues) {
                     ctx.set_stroke_style(BLRgba32(primIndex - 1 < values.size() ? controller_.colorOf(values[primIndex - 1]) : 0xFF808080u));
                     ctx.stroke_path(path);

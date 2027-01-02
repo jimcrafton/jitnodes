@@ -144,6 +144,7 @@ public:
 
         Geometry flatCopy;
         const Geometry* shape = in[0].get();
+        refuseMeshes(*shape, "scatter");
         if (hasCurves(*shape)) {
             flatCopy = flattenCurves(*shape, getFloat("tolerance"));
             shape = &flatCopy;
@@ -157,9 +158,17 @@ public:
             Region r;
             r.prim = primIndex++;
             r.closed = p.closed;
-            if (p.count < (p.closed ? 3u : 2u)) continue;
-            r.px.assign(sx + p.start, sx + p.start + p.count);
-            r.py.assign(sy + p.start, sy + p.start + p.count);
+            const PrimPoints points = shape->primPoints(p);
+            if (points.size() < (p.closed ? 3u : 2u)) continue;
+            if (p.indexed) {
+                for (const uint32_t i : points) {
+                    r.px.push_back(sx[i]);
+                    r.py.push_back(sy[i]);
+                }
+            } else {
+                r.px.assign(sx + points.front(), sx + points.front() + points.size());
+                r.py.assign(sy + points.front(), sy + points.front() + points.size());
+            }
             r.minX = *std::min_element(r.px.begin(), r.px.end());
             r.maxX = *std::max_element(r.px.begin(), r.px.end());
             r.minY = *std::min_element(r.py.begin(), r.py.end());

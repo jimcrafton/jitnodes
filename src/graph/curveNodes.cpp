@@ -198,7 +198,7 @@ struct CurveSample {
 };
 
 struct Curve {
-    uint32_t start, count;
+    PrimPoints points;
     bool closed;
     int32_t index;
     std::vector<float> along;
@@ -228,6 +228,7 @@ public:
 
         Geometry flat;
         const Geometry* shape = in[0].get();
+        refuseMeshes(*shape, "curveSample");
         if (hasCurves(*shape)) {
             flat = flattenCurves(*shape, getFloat("tolerance"));
             shape = &flat;
@@ -239,12 +240,12 @@ public:
         int32_t index = 0;
         size_t total = 0;
         for (const Primitive& p : shape->primitives()) {
-            Curve c{p.start, p.count, p.closed, index++, {}, 0.0f, 0, 0};
-            if (p.count < 2) continue;
-            c.along.assign(p.count + (p.closed ? 1 : 0), 0.0f);
-            const size_t segments = p.count - 1 + (p.closed ? 1 : 0);
+            Curve c{shape->primPoints(p), p.closed, index++, {}, 0.0f, 0, 0};
+            if (c.points.size() < 2) continue;
+            c.along.assign(c.points.size() + (p.closed ? 1 : 0), 0.0f);
+            const size_t segments = c.points.size() - 1 + (p.closed ? 1 : 0);
             for (size_t k = 0; k < segments; ++k) {
-                const size_t a = p.start + k, b = p.start + (k + 1) % p.count;
+                const size_t a = c.points[k], b = c.points[(k + 1) % c.points.size()];
                 c.along[k + 1] = c.along[k] + std::hypot(sx[b] - sx[a], sy[b] - sy[a]);
             }
             c.total = c.along.back();
@@ -270,7 +271,7 @@ public:
                 d = std::clamp(d, 0.0f, c.total);
                 size_t seg = static_cast<size_t>(std::upper_bound(c.along.begin(), c.along.end(), d) - c.along.begin());
                 seg = std::clamp<size_t>(seg == 0 ? 0 : seg - 1, 0, segments - 1);
-                const uint32_t a = c.start + static_cast<uint32_t>(seg), b = c.start + static_cast<uint32_t>((seg + 1) % c.count);
+                const uint32_t a = c.points[static_cast<uint32_t>(seg)], b = c.points[static_cast<uint32_t>((seg + 1) % c.points.size())];
                 const float len = c.along[seg + 1] - c.along[seg];
                 CurveSample& s = samples[c.first + j];
                 s.a = a;
@@ -361,7 +362,7 @@ float smoothstep01(float t) {
 }
 
 struct RibbonPlan {
-    uint32_t start, count;
+    PrimPoints points;
     bool closed;
     size_t first;
     float total;
@@ -392,6 +393,7 @@ public:
 
         Geometry flat;
         const Geometry* shape = in[0].get();
+        refuseMeshes(*shape, "ribbon");
         if (hasCurves(*shape)) {
             flat = flattenCurves(*shape, getFloat("tolerance"));
             shape = &flat;
@@ -408,15 +410,16 @@ public:
         std::vector<RibbonPlan> plans;
         size_t total = 0;
         for (const Primitive& p : shape->primitives()) {
-            if (p.count < 2) continue;
-            RibbonPlan plan{p.start, p.count, p.closed, total, 0.0f, {}};
-            plan.along.assign(p.count + (p.closed ? 1 : 0), 0.0f);
+            const PrimPoints points = shape->primPoints(p);
+            if (points.size() < 2) continue;
+            RibbonPlan plan{points, p.closed, total, 0.0f, {}};
+            plan.along.assign(points.size() + (p.closed ? 1 : 0), 0.0f);
             for (size_t k = 0; k + 1 < plan.along.size(); ++k) {
-                const size_t a = p.start + k, b = p.start + (k + 1) % p.count;
+                const size_t a = points[k], b = points[(k + 1) % points.size()];
                 plan.along[k + 1] = plan.along[k] + std::hypot(sx[b] - sx[a], sy[b] - sy[a]);
             }
             plan.total = plan.along.back();
-            total += 2 * static_cast<size_t>(p.count);
+            total += 2 * static_cast<size_t>(points.size());
             if (total > 100'000'000) throw std::runtime_error("ribbon: more than 100 million points");
             plans.push_back(std::move(plan));
         }
@@ -431,11 +434,11 @@ public:
         const bool outline = output == "outline";
         auto build = [&](size_t pi) {
             const RibbonPlan& c = plans[pi];
-            const size_t n = c.count;
+            const size_t n = c.points.size();
             for (size_t i = 0; i < n; ++i) {
                 const size_t prev = c.closed ? (i + n - 1) % n : (i == 0 ? 0 : i - 1);
                 const size_t next = c.closed ? (i + 1) % n : (i + 1 == n ? n - 1 : i + 1);
-                const uint32_t a = c.start + static_cast<uint32_t>(prev), m = c.start + static_cast<uint32_t>(i), b = c.start + static_cast<uint32_t>(next);
+                const uint32_t a = c.points[static_cast<uint32_t>(prev)], m = c.points[static_cast<uint32_t>(i)], b = c.points[static_cast<uint32_t>(next)];
                 auto unit = [&](uint32_t from_, uint32_t to_, float& dx, float& dy) {
                     dx = sx[to_] - sx[from_];
                     dy = sy[to_] - sy[from_];
@@ -507,7 +510,7 @@ public:
             std::copy(widthOut.begin(), widthOut.end(), geo->attrib(AttribClass::point, "width").floats().data());
         }
         for (const RibbonPlan& c : plans) {
-            const uint32_t first = static_cast<uint32_t>(c.first), n = c.count;
+            const uint32_t first = static_cast<uint32_t>(c.first), n = c.points.size();
             if (rungs) {
                 for (uint32_t i = 0; i < n; ++i) geo->addPrimitive(Primitive{first + 2 * i, 2, false, PrimKind::polyline});
             } else if (outline && !c.closed) {

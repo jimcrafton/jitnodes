@@ -83,11 +83,7 @@ public:
         std::copy(path.x.begin(), path.x.end(), geo->x());
         std::copy(path.y.begin(), path.y.end(), geo->y());
         if (n) {
-            Primitive prim;
-            prim.count = static_cast<uint32_t>(n);
-            prim.closed = true;
-            prim.kind = PrimKind::cubic;
-            geo->addShapePrimitive(prim, ctx.shapeKey());
+            geo->addShapePrimitive({0, static_cast<uint32_t>(n), true, PrimKind::cubic}, ctx.shapeKey());
         }
         return geo;
     }
@@ -304,8 +300,7 @@ public:
                 continue;
             }
             for (uint32_t p = shape.first; p < shape.first + shape.count; ++p) {
-                const Primitive& prim = geo->primitives()[p];
-                std::fill(bound.begin() + prim.start, bound.begin() + prim.start + prim.count, char(1));
+                for (const uint32_t i : geo->primPoints(geo->primitives()[p])) bound[i] = 1;
                 any = true;
             }
         }

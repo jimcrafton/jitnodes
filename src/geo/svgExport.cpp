@@ -55,14 +55,14 @@ struct Paint {
         return buf;
     }
 
-    std::string attributes(const Primitive& p, float strokeWidth, bool closedShape) const {
+    std::string attributes(size_t point, float strokeWidth, bool closedShape) const {
         char buf[256];
         if (red == nullptr && green == nullptr && blue == nullptr && alpha == nullptr && !fillClosed) {
             std::snprintf(buf, sizeof(buf), " fill=\"none\" stroke=\"%s\" stroke-width=\"%.6g\" stroke-linejoin=\"round\"", stroke.c_str(), strokeWidth);
             return buf;
         }
-        const std::string rgb = color(p.start);
-        const float a = std::clamp(channelAt(alpha, p.start, 1.0f), 0.0f, 1.0f);
+        const std::string rgb = color(point);
+        const float a = std::clamp(channelAt(alpha, point, 1.0f), 0.0f, 1.0f);
         if (fillClosed && closedShape) std::snprintf(buf, sizeof(buf), " fill=\"%s\" fill-opacity=\"%.3g\" stroke=\"none\"", rgb.c_str(), a);
         else std::snprintf(buf, sizeof(buf), " fill=\"none\" stroke=\"%s\" stroke-opacity=\"%.3g\" stroke-width=\"%.6g\" stroke-linejoin=\"round\"", rgb.c_str(), a, strokeWidth);
         return buf;
@@ -113,28 +113,36 @@ std::string geometryToSvg(const Geometry& geo, const SvgOptions& options) {
 
     for (size_t primIndex = 0; primIndex < geo.primitiveCount(); ++primIndex) {
         const Primitive& p = geo.primitives()[primIndex];
-        if (p.count == 0) continue;
+        const PrimPoints points = geo.primPoints(p);
+        if (points.empty()) continue;
         const std::string ident = identity(geo, primIndex);
-        if (const uint32_t segments = cubicSegments(p)) {
-            out += "  <path" + ident;
-            std::snprintf(buf, sizeof(buf), " d=\"M%.6g,%.6g", px(p.start), py(p.start));
-            out += buf;
-            for (uint32_t s = 0; s < segments; ++s) {
-                const size_t i = p.start + 3 * s;
-                std::snprintf(buf, sizeof(buf), " C%.6g,%.6g %.6g,%.6g %.6g,%.6g", px(i + 1), py(i + 1), px(i + 2), py(i + 2),
-                              px(p.start + (3 * s + 3) % p.count), py(p.start + (3 * s + 3) % p.count));
+        // A mesh is drawn as the outlines of its cells: a triangle, or the four curves round a patch (its first 12 points).
+        const uint32_t cell = cellPoints(p.kind);
+        const bool closed = p.closed || cell != 0;
+        const uint32_t ring = cell == 0 ? points.size() : std::min(cell, 12u);
+        const uint32_t segments = cell > 3 ? 4 : cubicSegments(p);
+        for (uint32_t from = 0; from < points.size(); from += cell == 0 ? points.size() : cell) {
+            const auto at = [&](uint32_t i) { return points[from + i % ring]; };
+            if (segments > 0) {
+                out += "  <path" + ident;
+                std::snprintf(buf, sizeof(buf), " d=\"M%.6g,%.6g", px(at(0)), py(at(0)));
+                out += buf;
+                for (uint32_t s = 0; s < segments; ++s) {
+                    std::snprintf(buf, sizeof(buf), " C%.6g,%.6g %.6g,%.6g %.6g,%.6g", px(at(3 * s + 1)), py(at(3 * s + 1)), px(at(3 * s + 2)),
+                                  py(at(3 * s + 2)), px(at(3 * s + 3)), py(at(3 * s + 3)));
+                    out += buf;
+                }
+                if (closed) out += " Z";
+                out += "\"" + paint.attributes(at(0), strokeWidth, closed) + "/>\n";
+                continue;
+            }
+            out += (closed ? "  <polygon" : "  <polyline") + ident + " points=\"";
+            for (uint32_t j = 0; j < ring; ++j) {
+                std::snprintf(buf, sizeof(buf), "%s%.6g,%.6g", j ? " " : "", px(at(j)), py(at(j)));
                 out += buf;
             }
-            if (p.closed) out += " Z";
-            out += "\"" + paint.attributes(p, strokeWidth, p.closed) + "/>\n";
-            continue;
+            out += "\"" + paint.attributes(at(0), strokeWidth, closed && ring >= 3) + "/>\n";
         }
-        out += (p.closed ? "  <polygon" : "  <polyline") + ident + " points=\"";
-        for (uint32_t j = 0; j < p.count; ++j) {
-            std::snprintf(buf, sizeof(buf), "%s%.6g,%.6g", j ? " " : "", px(p.start + j), py(p.start + j));
-            out += buf;
-        }
-        out += "\"" + paint.attributes(p, strokeWidth, p.closed && p.count >= 3) + "/>\n";
     }
     if (options.drawPoints) {
         for (size_t i = 0; i < geo.pointCount(); ++i) {

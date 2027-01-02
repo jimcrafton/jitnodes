@@ -173,7 +173,8 @@ std::string ViewportController::describePoint(size_t index) const {
     } else if (hasValues() && valueClass_ == AttribClass::primitive) {
         const auto& prims = geometry_->primitives();
         for (size_t p = 0; p < prims.size() && p < values_.size(); ++p) {
-            if (index >= prims[p].start && index < static_cast<size_t>(prims[p].start) + prims[p].count) {
+            const PrimPoints points = geometry_->primPoints(prims[p]);
+            if (std::find(points.begin(), points.end(), static_cast<uint32_t>(index)) != points.end()) {
                 std::snprintf(buf, sizeof(buf), "  %s=%.4g", valueLabel_.c_str(), static_cast<double>(values_[p]));
                 text += buf;
                 break;

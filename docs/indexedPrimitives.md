@@ -49,5 +49,17 @@ primitive with one set of primitive attributes. Colours and other values belong 
 - `.jngeo` stores them from version 1.2 ([geometryFiles.md](geometryFiles.md)). Graph JSON has `"vertices": [point indices]` beside `"prims"`,
   and an indexed primitive's entry there has a fifth number, 1: `[start, count, closed, kind, 1]`.
 
-Which nodes take indexed primitives is settled node by node in curvy's `docs/indexed-primitives-plan.md` (DG-60); until then a node may
-refuse them with an error or read them wrongly.
+## Nodes
+
+A node does one of three things with indexed primitives, and `indexedAudit()` in `tests/testMain.cpp` says which for every node type (a type that
+is not in it fails a test):
+
+- It keeps them: nodes that move points or write attributes (`transform`, `wrangle`, `noise`, `copyToPoints`, `merge`, `blast`, `sort` ...). A shared
+  point moves once. `smooth` moves it to the mean of where its paths would put it, and `peak` along the sum of their normals.
+- It reads lines and curves through their points and makes new ones with points of their own: `resample`, `subdivide`, `offset`, `bevel`, `join`,
+  `ribbon`, `curveSample`, `scatter`, `grow`, `pathMotion`, `calligraphy`, `strokeClean`.
+- It refuses meshes: the nodes of the second group, `smooth`, `springs`, the path of `strokeScatter`, and `peak` unless the points have `nx` and `ny`.
+  The error ends in "does not take meshes (triangles or patches), only lines and curves".
+
+For a new node, `topology.h` has `refuseMeshes(geo, name)`, `hasMeshes(geo)` and `withOwnPoints(geo, name)`. Read points through `primPoints`, never
+from `start`.

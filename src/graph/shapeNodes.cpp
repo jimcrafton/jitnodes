@@ -19,7 +19,8 @@ namespace {
 constexpr float degToRad = 3.14159265359f / 180.0f;
 constexpr size_t maxOutputPoints = 100'000'000;
 
-const Geometry& flatInput(const Geometry& in, float tolerance, Geometry& storage) {
+const Geometry& flatInput(const Geometry& in, float tolerance, Geometry& storage, const char* name) {
+    refuseMeshes(in, name);
     if (!hasCurves(in)) return in;
     storage = flattenCurves(in, tolerance);
     return storage;
@@ -52,7 +53,7 @@ public:
 
     GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>& in) override {
         Geometry flat;
-        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat);
+        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat, "smooth");
         const int iterations = std::clamp(static_cast<int>(getFloat("iterations")), 0, 10000);
         const float strength = std::clamp(getFloat("strength"), 0.0f, 1.0f);
         const bool preserve = getFloat("preserve") != 0.0f;
@@ -64,14 +65,49 @@ public:
         float* ys = geo->y();
         std::vector<float> bx(xs, xs + n), by(ys, ys + n);
         const std::vector<Primitive>& prims = geo->primitives();
+        // A point that several curves share goes to the mean of where each would put it, and stays where an open one ends.
+        std::vector<uint32_t> uses;
+        std::vector<char> fixed;
+        const auto sharedPass = [&](float k) {
+            uses.assign(n, 0);
+            fixed.assign(n, 0);
+            std::fill(bx.begin(), bx.end(), 0.0f);
+            std::fill(by.begin(), by.end(), 0.0f);
+            for (const Primitive& p : prims) {
+                const PrimPoints points = geo->primPoints(p);
+                const uint32_t count = points.size();
+                for (uint32_t i = 0; i < count; ++i) {
+                    const uint32_t m = points[i];
+                    if (count < 3 || (!p.closed && (i == 0 || i + 1 == count))) {
+                        fixed[m] = 1;
+                        continue;
+                    }
+                    const uint32_t a = points[(i + count - 1) % count], b = points[(i + 1) % count];
+                    bx[m] += 0.5f * (xs[a] + xs[b]) - xs[m];
+                    by[m] += 0.5f * (ys[a] + ys[b]) - ys[m];
+                    ++uses[m];
+                }
+            }
+            for (size_t i = 0; i < n; ++i) {
+                if (fixed[i] || uses[i] == 0) continue;
+                xs[i] += k * bx[i] / static_cast<float>(uses[i]);
+                ys[i] += k * by[i] / static_cast<float>(uses[i]);
+            }
+        };
         auto pass = [&](float k) {
+            if (geo->hasVertices()) {
+                sharedPass(k);
+                return;
+            }
             forEach(ctx.pool, prims.size(), [&](size_t pi) {
                 const Primitive& p = prims[pi];
-                if (p.count < 3) return;
-                for (uint32_t i = 0; i < p.count; ++i) {
-                    if (!p.closed && (i == 0 || i + 1 == p.count)) continue;
-                    const uint32_t m = p.start + i;
-                    const uint32_t a = p.start + (i + p.count - 1) % p.count, b = p.start + (i + 1) % p.count;
+                const PrimPoints points = geo->primPoints(p);
+                const uint32_t first = points.front(), count = points.size();
+                if (count < 3) return;
+                for (uint32_t i = 0; i < count; ++i) {
+                    if (!p.closed && (i == 0 || i + 1 == count)) continue;
+                    const uint32_t m = first + i;
+                    const uint32_t a = first + (i + count - 1) % count, b = first + (i + 1) % count;
                     bx[m] = xs[m] + k * (0.5f * (xs[a] + xs[b]) - xs[m]);
                     by[m] = ys[m] + k * (0.5f * (ys[a] + ys[b]) - ys[m]);
                 }
@@ -104,7 +140,7 @@ public:
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
         Geometry flat;
-        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat);
+        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat, "offset");
         const float distance = getFloat("distance");
         const int copies = std::clamp(static_cast<int>(getFloat("count")), 0, 10000);
         const bool keep = getFloat("keepOriginal") != 0.0f;
@@ -120,14 +156,15 @@ public:
         std::vector<float> ox, oy;
         for (uint32_t pi = 0; pi < src.primitiveCount(); ++pi) {
             const Primitive& p = src.primitives()[pi];
-            const size_t n = p.count;
+            const PrimPoints points = src.primPoints(p);
+            const size_t n = points.size();
             ox.assign(n, 0.0f);
             oy.assign(n, 0.0f);
             if (n >= 2) {
                 for (size_t i = 0; i < n; ++i) {
                     const size_t prev = p.closed ? (i + n - 1) % n : (i == 0 ? 0 : i - 1);
                     const size_t next = p.closed ? (i + 1) % n : (i + 1 == n ? n - 1 : i + 1);
-                    const uint32_t a = p.start + static_cast<uint32_t>(prev), m = p.start + static_cast<uint32_t>(i), b = p.start + static_cast<uint32_t>(next);
+                    const uint32_t a = points[static_cast<uint32_t>(prev)], m = points[static_cast<uint32_t>(i)], b = points[static_cast<uint32_t>(next)];
                     auto unit = [&](uint32_t from, uint32_t to, float& dx, float& dy) {
                         dx = sx[to] - sx[from];
                         dy = sy[to] - sy[from];
@@ -162,13 +199,13 @@ public:
             for (int k = keep ? 0 : 1; k <= copies; ++k) {
                 if (n < 2 && k > 0) continue;
                 const uint32_t start = static_cast<uint32_t>(samples.size());
-                for (uint32_t i = 0; i < p.count; ++i) {
-                    samples.push_back({p.start + i, p.start + i, 0.0f});
-                    px.push_back(sx[p.start + i] + ox[i] * distance * static_cast<float>(k));
-                    py.push_back(sy[p.start + i] + oy[i] * distance * static_cast<float>(k));
+                for (uint32_t i = 0; i < points.size(); ++i) {
+                    samples.push_back({points[i], points[i], 0.0f});
+                    px.push_back(sx[points[i]] + ox[i] * distance * static_cast<float>(k));
+                    py.push_back(sy[points[i]] + oy[i] * distance * static_cast<float>(k));
                 }
                 if (samples.size() > maxOutputPoints) throw std::runtime_error("offset: more than 100 million points");
-                prims.push_back({start, p.count, p.closed, PrimKind::polyline});
+                prims.push_back({start, points.size(), p.closed, PrimKind::polyline});
                 srcPrim.push_back(pi);
                 index.push_back(k);
             }
@@ -218,6 +255,7 @@ public:
         const float* sx = src.pointCount() ? std::as_const(src).x() : nullptr;
         const float* sy = src.pointCount() ? std::as_const(src).y() : nullptr;
         const auto& prims = src.primitives();
+        if (primitive && key == "length") refuseMeshes(src, "sort by length");
         const float cx = getFloat("centerX"), cy = getFloat("centerY");
         const uint32_t seed = seedOf(getFloat("seed"));
 
@@ -227,15 +265,15 @@ public:
                 y = sy[e];
                 return;
             }
-            const Primitive& p = prims[e];
+            const PrimPoints points = src.primPoints(prims[e]);
             x = y = 0.0f;
-            for (uint32_t j = 0; j < p.count; ++j) {
-                x += sx[p.start + j];
-                y += sy[p.start + j];
+            for (uint32_t j = 0; j < points.size(); ++j) {
+                x += sx[points[j]];
+                y += sy[points[j]];
             }
-            if (p.count) {
-                x /= static_cast<float>(p.count);
-                y /= static_cast<float>(p.count);
+            if (points.size()) {
+                x /= static_cast<float>(points.size());
+                y /= static_cast<float>(points.size());
             }
         };
 
@@ -251,14 +289,14 @@ public:
             } else if (direct) {
                 for (size_t e = 0; e < count; ++e) value[e] = direct->at(e);
             } else {
-                const AttribArray* points = primitive ? src.findAttrib(AttribClass::point, name) : nullptr;
-                if (!points) throw std::runtime_error("sort: the input has no attribute '" + name + "'");
-                if (points->type() == AttribType::string) throw std::runtime_error("sort: a string point attribute cannot be averaged over a primitive");
+                const AttribArray* averaged = primitive ? src.findAttrib(AttribClass::point, name) : nullptr;
+                if (!averaged) throw std::runtime_error("sort: the input has no attribute '" + name + "'");
+                if (averaged->type() == AttribType::string) throw std::runtime_error("sort: a string point attribute cannot be averaged over a primitive");
                 for (size_t e = 0; e < count; ++e) {
-                    const Primitive& p = prims[e];
+                    const PrimPoints points = src.primPoints(prims[e]);
                     float sum = 0.0f;
-                    for (uint32_t j = 0; j < p.count; ++j) sum += points->at(p.start + j);
-                    value[e] = p.count ? sum / static_cast<float>(p.count) : 0.0f;
+                    for (const uint32_t i : points) sum += averaged->at(i);
+                    value[e] = points.size() ? sum / static_cast<float>(points.size()) : 0.0f;
                 }
             }
         } else {
@@ -271,13 +309,14 @@ public:
                 else if (key == "angle") value[e] = std::atan2(y - cy, x - cx);
                 else if (key == "random") value[e] = random01(seed, static_cast<uint32_t>(e), 7);
                 else if (key == "index") value[e] = static_cast<float>(e);
-                else if (key == "size") value[e] = static_cast<float>(prims[e].count);
+                else if (key == "size") value[e] = static_cast<float>(src.primPoints(prims[e]).size());
                 else if (key == "length") {
                     const Primitive& p = prims[e];
+                    const PrimPoints points = src.primPoints(p);
                     float total = 0.0f;
-                    const uint32_t segments = p.count < 2 ? 0 : (p.closed ? p.count : p.count - 1);
+                    const uint32_t segments = points.size() < 2 ? 0 : (p.closed ? points.size() : points.size() - 1);
                     for (uint32_t j = 0; j < segments; ++j) {
-                        const uint32_t a = p.start + j, b = p.start + (j + 1) % p.count;
+                        const uint32_t a = points[j], b = points[(j + 1) % points.size()];
                         total += std::hypot(sx[b] - sx[a], sy[b] - sy[a]);
                     }
                     value[e] = total;
@@ -309,16 +348,22 @@ public:
             return std::make_shared<Geometry>(assemble(src, samples, {}, {}));
         }
         std::vector<Primitive> out;
+        if (src.hasVertices()) {   // shared points: only the primitives change places
+            for (uint32_t i = 0; i < src.pointCount(); ++i) samples.push_back({i, i, 0.0f});
+            Geometry sorted = gatherPoints(src, samples);
+            sorted.setVertices(src.vertices());
+            for (uint32_t e : order) sorted.addPrimitive(prims[e]);
+            transferPrimAttribs(src, sorted, order);
+            return std::make_shared<Geometry>(std::move(sorted));
+        }
         std::vector<char> owned(src.pointCount(), 0);
         for (uint32_t e : order) {
-            Primitive p = prims[e];
-            const uint32_t start = static_cast<uint32_t>(samples.size());
-            for (uint32_t j = 0; j < p.count; ++j) {
-                samples.push_back({p.start + j, p.start + j, 0.0f});
-                owned[p.start + j] = 1;
+            const PrimPoints points = src.primPoints(prims[e]);
+            out.push_back({static_cast<uint32_t>(samples.size()), points.size(), prims[e].closed, prims[e].kind});
+            for (const uint32_t i : points) {
+                samples.push_back({i, i, 0.0f});
+                owned[i] = 1;
             }
-            p.start = start;
-            out.push_back(p);
         }
         for (uint32_t i = 0; i < owned.size(); ++i)
             if (!owned[i]) samples.push_back({i, i, 0.0f});
@@ -350,7 +395,7 @@ public:
         const std::string& mode = getString("mode");
         if (mode != "ends" && mode != "all") throw std::runtime_error("join: mode must be 'ends' or 'all', got '" + mode + "'");
         Geometry flat;
-        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat);
+        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat, "join");
         const float distance = std::max(getFloat("distance"), 0.0f);
         const float* sx = src.pointCount() ? std::as_const(src).x() : nullptr;
         const float* sy = src.pointCount() ? std::as_const(src).y() : nullptr;
@@ -359,7 +404,8 @@ public:
 
         std::vector<JoinedCurve> curves;
         auto indices = [&](const Primitive& p, bool reversed, std::vector<uint32_t>& dst, bool skipFirst) {
-            for (uint32_t j = skipFirst ? 1 : 0; j < p.count; ++j) dst.push_back(p.start + (reversed ? p.count - 1 - j : j));
+            const PrimPoints points = src.primPoints(p);
+            for (uint32_t j = skipFirst ? 1 : 0; j < points.size(); ++j) dst.push_back(points[reversed ? points.size() - 1 - j : j]);
         };
 
         if (mode == "all") {
@@ -367,9 +413,10 @@ public:
             bool first = true;
             for (size_t pi = 0; pi < np; ++pi) {
                 const Primitive& p = prims[pi];
-                if (p.count == 0) continue;
+                const PrimPoints points = src.primPoints(p);
+                if (points.size() == 0) continue;
                 if (first) all.srcPrim = static_cast<uint32_t>(pi);
-                const bool touching = !first && std::hypot(sx[p.start] - sx[all.points.back()], sy[p.start] - sy[all.points.back()]) <= distance;
+                const bool touching = !first && std::hypot(sx[points.front()] - sx[all.points.back()], sy[points.front()] - sy[all.points.back()]) <= distance;
                 indices(p, false, all.points, touching);
                 first = false;
             }
@@ -378,13 +425,16 @@ public:
             std::vector<char> joinable(np, 0);
             std::vector<uint32_t> ends;
             for (size_t pi = 0; pi < np; ++pi) {
-                joinable[pi] = !prims[pi].closed && prims[pi].count >= 2;
+                joinable[pi] = !prims[pi].closed && src.primPoints(prims[pi]).size() >= 2;
                 if (joinable[pi]) {
                     ends.push_back(static_cast<uint32_t>(2 * pi));
                     ends.push_back(static_cast<uint32_t>(2 * pi + 1));
                 }
             }
-            auto endPoint = [&](uint32_t e) { return prims[e / 2].start + (e % 2 ? prims[e / 2].count - 1 : 0); };
+            auto endPoint = [&](uint32_t e) {
+                const PrimPoints points = src.primPoints(prims[e / 2]);
+                return e % 2 ? points.back() : points.front();
+            };
 
             const float cell = std::max(distance, 1e-6f);
             auto cellOf = [&](float v) { return static_cast<int64_t>(std::floor(v / cell)); };
@@ -405,7 +455,7 @@ public:
                         if (found == grid.end()) continue;
                         for (uint32_t o : found->second) {
                             if (o <= e) continue;
-                            if (o / 2 == e / 2 && prims[e / 2].count < 3) continue;
+                            if (o / 2 == e / 2 && src.primPoints(prims[e / 2]).size() < 3) continue;
                             const float d = std::hypot(sx[endPoint(o)] - x, sy[endPoint(o)] - y);
                             if (d <= distance) pairs.push_back({d, e, o});
                         }
@@ -487,7 +537,7 @@ public:
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
         Geometry flat;
-        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat);
+        const Geometry& src = flatInput(*in[0], getFloat("tolerance"), flat, "bevel");
         const float distance = std::max(getFloat("distance"), 0.0f);
         const int segments = std::clamp(static_cast<int>(getFloat("segments")), 1, 64);
         const float minCos = std::cos(std::clamp(getFloat("minAngle"), 0.0f, 179.0f) * degToRad);
@@ -505,15 +555,16 @@ public:
         };
         for (uint32_t pi = 0; pi < src.primitiveCount(); ++pi) {
             const Primitive& p = src.primitives()[pi];
+            const PrimPoints points = src.primPoints(p);
             const uint32_t start = static_cast<uint32_t>(samples.size());
-            for (uint32_t i = 0; i < p.count; ++i) {
-                const uint32_t m = p.start + i;
-                const bool end = !p.closed && (i == 0 || i + 1 == p.count);
-                if (end || p.count < 3 || distance == 0.0f) {
+            for (uint32_t i = 0; i < points.size(); ++i) {
+                const uint32_t m = points[i];
+                const bool end = !p.closed && (i == 0 || i + 1 == points.size());
+                if (end || points.size() < 3 || distance == 0.0f) {
                     emit({m, m, 0.0f}, sx[m], sy[m]);
                     continue;
                 }
-                const uint32_t a = p.start + (i + p.count - 1) % p.count, b = p.start + (i + 1) % p.count;
+                const uint32_t a = points[(i + points.size() - 1) % points.size()], b = points[(i + 1) % points.size()];
                 const float v1x = sx[m] - sx[a], v1y = sy[m] - sy[a], v2x = sx[b] - sx[m], v2y = sy[b] - sy[m];
                 const float l1 = std::hypot(v1x, v1y), l2 = std::hypot(v2x, v2y);
                 if (l1 < 1e-9f || l2 < 1e-9f || (v1x * v2x + v1y * v2y) / (l1 * l2) > minCos) {
@@ -645,7 +696,7 @@ public:
         if (mode != "normal" && mode != "radial") throw std::runtime_error("peak: mode must be 'normal' or 'radial', got '" + mode + "'");
         const bool radial = mode == "radial";
         Geometry flat;
-        const Geometry& src = radial ? *in[0] : flatInput(*in[0], getFloat("tolerance"), flat);
+        const Geometry& src = radial || hasMeshes(*in[0]) ? *in[0] : flatInput(*in[0], getFloat("tolerance"), flat, "peak");
         const float amount = getFloat("amount");
         const std::string& scaleName = getString("scaleAttrib");
         const AttribArray* scale = nullptr;
@@ -680,11 +731,13 @@ public:
                     ny[i] = ay->at(i);
                 }
             } else {
+                refuseMeshes(src, "peak without nx and ny");
                 for (const Primitive& p : src.primitives()) {
-                    if (p.count < 2) continue;
-                    const uint32_t segments = p.closed ? p.count : p.count - 1;
+                    const PrimPoints points = src.primPoints(p);
+                    if (points.size() < 2) continue;
+                    const uint32_t segments = p.closed ? points.size() : points.size() - 1;
                     for (uint32_t k = 0; k < segments; ++k) {
-                        const uint32_t a = p.start + k, b = p.start + (k + 1) % p.count;
+                        const uint32_t a = points[k], b = points[(k + 1) % points.size()];
                         const float dx = ox[b] - ox[a], dy = oy[b] - oy[a], len = std::hypot(dx, dy);
                         if (len < 1e-20f) continue;
                         for (uint32_t v : {a, b}) {

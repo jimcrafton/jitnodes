@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -64,11 +65,22 @@ public:
     // @scriptable ignore=true
     class Iterator {
     public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = uint32_t;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const uint32_t*;
+        using reference = uint32_t;
+
         Iterator(const uint32_t* list, uint32_t at) : list_(list), at_(at) {}
         uint32_t operator*() const { return list_ != nullptr ? list_[at_] : at_; }
         Iterator& operator++() {
             ++at_;
             return *this;
+        }
+        Iterator operator++(int) {
+            Iterator before = *this;
+            ++at_;
+            return before;
         }
         bool operator!=(const Iterator& o) const { return at_ != o.at_; }
         bool operator==(const Iterator& o) const { return at_ == o.at_; }

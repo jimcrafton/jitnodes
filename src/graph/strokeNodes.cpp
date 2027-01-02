@@ -108,6 +108,7 @@ public:
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
         const Geometry& src = *in[0];
+        refuseMeshes(src, "strokeClean");
         const float simplify = getFloat("simplify"), minDistance = getFloat("minDistance"), minTime = getFloat("minTime");
         const float followTolerance = getFloat("followTolerance");
         if (simplify < 0.0f || minDistance < 0.0f || minTime < 0.0f || followTolerance < 0.0f) {
@@ -166,20 +167,20 @@ private:
         return std::hypot(px - (ax + t * dx), py - (ay + t * dy));
     }
 
-    // The kept point indices of one primitive, ascending.
-    static std::vector<uint32_t> keptPoints(const Geometry& src, const Primitive& prim, float simplify, float minDistance, float minTime, bool keepEnds,
+    // The kept points of one primitive, in its order.
+    static std::vector<uint32_t> keptPoints(const Geometry& src, const PrimPoints& points, float simplify, float minDistance, float minTime, bool keepEnds,
                                             const AlignedArray<float>* time, const std::vector<const AlignedArray<float>*>& followed,
                                             float followTolerance) {
         const float* x = src.x();
         const float* y = src.y();
-        const uint32_t first = prim.start, last = prim.start + prim.count - 1;
 
-        std::vector<uint32_t> kept{first};
-        for (uint32_t i = first + 1; i <= last; ++i) {
+        std::vector<uint32_t> kept{points.front()};
+        for (uint32_t k = 1; k < points.size(); ++k) {
+            const uint32_t i = points[k];
             const uint32_t previous = kept.back();
             const bool close = std::hypot(x[i] - x[previous], y[i] - y[previous]) < minDistance;
             const bool soon = time != nullptr && (*time)[i] - (*time)[previous] < minTime;
-            const bool isLast = i == last;
+            const bool isLast = k + 1 == points.size();
             if ((close || soon) && !(isLast && keepEnds)) {
                 continue;
             }
@@ -240,19 +241,18 @@ private:
         std::vector<uint32_t> srcPrim;
         for (uint32_t pi = 0; pi < src.primitiveCount(); ++pi) {
             const Primitive& prim = src.primitives()[pi];
-            Primitive made = prim;
-            made.start = static_cast<uint32_t>(samples.size());
-            if (prim.count < 3 || prim.kind != PrimKind::polyline) {
-                for (uint32_t k = 0; k < prim.count; ++k) {
-                    samples.push_back({prim.start + k, prim.start + k, 0.0f});
+            const PrimPoints points = src.primPoints(prim);
+            const uint32_t start = static_cast<uint32_t>(samples.size());
+            if (points.size() < 3 || prim.kind != PrimKind::polyline) {
+                for (const uint32_t index : points) {
+                    samples.push_back({index, index, 0.0f});
                 }
             } else {
-                for (uint32_t index : keptPoints(src, prim, simplify, minDistance, minTime, keepEnds, time, followed, followTolerance)) {
+                for (uint32_t index : keptPoints(src, points, simplify, minDistance, minTime, keepEnds, time, followed, followTolerance)) {
                     samples.push_back({index, index, 0.0f});
                 }
             }
-            made.count = static_cast<uint32_t>(samples.size()) - made.start;
-            prims.push_back(made);
+            prims.push_back({start, static_cast<uint32_t>(samples.size()) - start, prim.closed, prim.kind});
             srcPrim.push_back(pi);
         }
         Geometry out = gatherPoints(src, samples);
@@ -271,13 +271,14 @@ struct PathSample {
 // The path as points `steps` apart along each cubic segment, each with a scale (interpolated between the anchors of a segment).
 std::vector<PathSample> flatten(const Geometry& src, const Primitive& prim, const AlignedArray<float>* scale) {
     std::vector<PathSample> out;
-    if (prim.count < 2) {
+    const PrimPoints points = src.primPoints(prim);
+    if (points.size() < 2) {
         return out;
     }
     const float* x = src.x();
     const float* y = src.y();
     const auto at = [&](uint32_t k) {
-        const uint32_t i = prim.start + k % prim.count;
+        const uint32_t i = points[k % points.size()];
         return PathSample{x[i], y[i], scale != nullptr ? std::max(double((*scale)[i]), 0.02) : 1.0};
     };
     const uint32_t segments = cubicSegments(prim);
@@ -295,7 +296,7 @@ std::vector<PathSample> flatten(const Geometry& src, const Primitive& prim, cons
         }
         return out;
     }
-    for (uint32_t k = 0; k < prim.count; ++k) {
+    for (uint32_t k = 0; k < points.size(); ++k) {
         out.push_back(at(k));
     }
     if (prim.closed) {
@@ -358,6 +359,7 @@ public:
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
         const Geometry& src = *in[0];
+        refuseMeshes(src, "calligraphy");
         const float width = getFloat("width"), roundness = getFloat("roundness");
         if (!(width > 0.0f) || !(roundness > 0.0f) || roundness > 100.0f) {
             throw std::runtime_error("calligraphy: width must be above 0 and roundness in 0..100");
@@ -414,16 +416,11 @@ public:
             const Trajectory trajectory = TrajectoryFit::fit(points, attributes, trajectoryParams, corners);
             const BrushBorders borders = BrushEnvelope::sweep(nib, trajectory.vertices, scaled ? trajectory.attributes[0] : std::vector<double>(), path.closed);
             for (const std::vector<CurveFit::Point>& outline : OutlineFit::outlines(borders, pathTolerance)) {
-                Primitive made;
-                made.start = static_cast<uint32_t>(xs.size());
-                made.count = static_cast<uint32_t>(outline.size());
-                made.closed = true;
-                made.kind = PrimKind::cubic;
+                prims.push_back({static_cast<uint32_t>(xs.size()), static_cast<uint32_t>(outline.size()), true, PrimKind::cubic});
                 for (const CurveFit::Point& p : outline) {
                     xs.push_back(static_cast<float>(p.x));
                     ys.push_back(static_cast<float>(p.y));
                 }
-                prims.push_back(made);
                 srcPrim.push_back(pi);
             }
         }
@@ -477,6 +474,7 @@ public:
         if (!(size > 0.0) || !(spacing > 0.0)) {
             throw std::runtime_error("strokeScatter: size and spacing must be above 0");
         }
+        refuseMeshes(path, "strokeScatter: the path input");
         if (art.pointCount() == 0) {
             throw std::runtime_error("strokeScatter: the artwork input has no points");
         }

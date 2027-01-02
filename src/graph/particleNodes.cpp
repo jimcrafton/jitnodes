@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "jitnodes/geo/topology.h"
 #include "jitnodes/graph/network.h"
 #include "jitnodes/graph/serialize.h"
 #include "gasSolver.h"
@@ -58,12 +59,14 @@ Guides gatherGuides(const std::vector<GeometryHandle>& in) {
     Guides g;
     for (size_t k = 1; k < in.size(); ++k) {
         const Geometry& geo = *in[k];
+        refuseMeshes(geo, "particles: a guide input");
         const float* px = std::as_const(geo).x();
         const float* py = std::as_const(geo).y();
         for (const Primitive& p : geo.primitives()) {
-            const uint32_t segments = p.count < 2 ? 0 : p.closed ? p.count : p.count - 1;
+            const PrimPoints points = geo.primPoints(p);
+            const uint32_t segments = points.size() < 2 ? 0 : p.closed ? points.size() : points.size() - 1;
             for (uint32_t i = 0; i < segments; ++i) {
-                const uint32_t a = p.start + i, b = p.start + (i + 1) % p.count;
+                const uint32_t a = points[i], b = points[(i + 1) % points.size()];
                 g.ax.push_back(px[a]);
                 g.ay.push_back(py[a]);
                 g.bx.push_back(px[b]);
@@ -1092,10 +1095,12 @@ void initialiseSprings(SpringState& st, const Geometry& in, const SpringSettings
         const float d = std::hypot(st.x[a] - st.x[b], st.y[a] - st.y[b]);
         st.springs.push_back({a, b, d * restScale});
     };
+    refuseMeshes(in, "springs");
     for (const Primitive& p : in.primitives()) {
-        for (uint32_t k = 0; k + 1 < p.count; ++k) addSpring(p.start + k, p.start + k + 1);
-        if (p.closed && p.count > 2) addSpring(p.start + p.count - 1, p.start);
-        if (pinEnds && !p.closed && p.count > 0) st.pinned[p.start] = 1;
+        const PrimPoints points = in.primPoints(p);
+        for (uint32_t k = 0; k + 1 < points.size(); ++k) addSpring(points[k], points[k + 1]);
+        if (p.closed && points.size() > 2) addSpring(points.back(), points.front());
+        if (pinEnds && !p.closed && points.size() > 0) st.pinned[points.front()] = 1;
     }
     if (neighborRadius > 0.0f && n > 1) {
         PointGrid grid;

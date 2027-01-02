@@ -20,7 +20,8 @@ struct PathMotionParams {
 // @scriptable ignore=true
 class PathMotion {
 public:
-    // Adds or overwrites the attributes above on `geo`. Throws std::runtime_error when the time attribute is missing or `smoothing` is out of range.
+    // Adds or overwrites the attributes above on `geo`. Indexed polylines get points of their own first, since a shared point has a place in each
+    // of its paths; a mesh is refused. Throws std::runtime_error when the time attribute is missing or `smoothing` is out of range.
     static void compute(Geometry& geo, const PathMotionParams& params = {});
 };
 

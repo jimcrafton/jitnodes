@@ -327,6 +327,9 @@ geo.point_attrib("alpha")[:] = 0.5
 
 * **Primitives:** `add_primitive(start, count, closed=False, kind=PrimKind.polyline, key="")` adds a primitive over points that exist (a cubic one
   needs 3n+1 points, or 3n when closed; a bad range is refused at once). `primitive(i)` and `primitives()` give `(start, count, closed, kind)`.
+  `add_indexed_primitive(points, closed=False, kind=PrimKind.polyline, key="")` adds one that names its points, so that several can share a point:
+  a line, a curve, `PrimKind.triangles` (3 points each) or `PrimKind.coons` / `PrimKind.tensor` patches (12 and 16 each). `primitive_points(i)` lists
+  the points of any primitive and `is_indexed(i)` says which sort it is; the `start` of an indexed one is the first point it names.
   A non-empty `key` makes it part of the shape with that key (primitives of one shape must follow each other); `shape_key(i)` and
   `set_shape_key(i, key)` read and set it. A primitive left without a key stays anonymous in plain jitnodes; in an application that turns on
   `Network::setStampAnonymousShapes` (curvy does) the node gets `<node key>#p<index>` for it right after the cook, so every shape can be

@@ -5,12 +5,15 @@
 #include <stdexcept>
 #include <vector>
 
+#include "jitnodes/geo/topology.h"
+
 namespace jitnodes {
 
 void PathMotion::compute(Geometry& geo, const PathMotionParams& params) {
     if (!(params.smoothing > 0.0f && params.smoothing <= 1.0f)) {
         throw std::runtime_error("pathMotion: smoothing must be greater than 0 and at most 1");
     }
+    if (geo.hasVertices()) geo = withOwnPoints(geo, "pathMotion");
     const AlignedArray<float>* timeColumn = geo.findPointAttrib(params.timeAttr);
     if (timeColumn == nullptr) {
         throw std::runtime_error("pathMotion: the points have no '" + params.timeAttr + "' attribute (sample time in seconds)");
@@ -24,11 +27,12 @@ void PathMotion::compute(Geometry& geo, const PathMotionParams& params) {
     const float alpha = params.smoothing;
 
     for (const Primitive& prim : geo.primitives()) {
-        if (prim.count == 0) {
+        const PrimPoints points = geo.primPoints(prim);
+        if (points.empty()) {
             continue;
         }
-        const size_t first = prim.start;
-        const size_t last = first + prim.count;
+        const size_t first = points.front();
+        const size_t last = first + points.size();
         for (size_t i = first + 1; i < last; ++i) {
             const float dx = px[i] - px[i - 1];
             const float dy = py[i] - py[i - 1];
@@ -59,7 +63,7 @@ void PathMotion::compute(Geometry& geo, const PathMotionParams& params) {
                 heading[i] = heading[i - 1];
             }
         }
-        if (prim.count > 1) {
+        if (points.size() > 1) {
             vx[first] = vx[first + 1];
             vy[first] = vy[first + 1];
             speed[first] = speed[first + 1];

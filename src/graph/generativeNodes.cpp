@@ -10,6 +10,7 @@
 #include "nodeUtil.h"
 #include "noise.h"
 #include "pointGrid.h"
+#include "jitnodes/geo/topology.h"
 #include "jitnodes/graph/network.h"
 
 namespace jitnodes {
@@ -48,16 +49,18 @@ size_t pointTotal(const std::vector<Chain>& chains) {
 }
 
 void initialiseGrow(GrowState& st, const Geometry& g) {
+    refuseMeshes(g, "grow");
     st.chains.clear();
     const float* xs = std::as_const(g).x();
     const float* ys = std::as_const(g).y();
     for (const Primitive& p : g.primitives()) {
-        if (p.count < 2) continue;
+        const PrimPoints points = g.primPoints(p);
+        if (points.size() < 2) continue;
         Chain c;
         c.closed = p.closed;
-        for (uint32_t k = 0; k < p.count; ++k) {
-            c.x.push_back(xs[p.start + k]);
-            c.y.push_back(ys[p.start + k]);
+        for (const uint32_t i : points) {
+            c.x.push_back(xs[i]);
+            c.y.push_back(ys[i]);
             c.born.push_back(0);
         }
         st.chains.push_back(std::move(c));

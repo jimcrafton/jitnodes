@@ -99,14 +99,37 @@ public:
     // an array from prim_attrib may not be alive. A key makes it part of the shape with that key (see Geometry::addShapePrimitive).
     void addPrimitive(uint32_t start, uint32_t count, bool closed, PrimKind kind, const std::string& key) {
         Geometry& geo = geometry();
-        Primitive primitive;
-        primitive.start = start;
-        primitive.count = count;
-        primitive.closed = closed;
-        primitive.kind = kind;
+        const Primitive primitive{start, count, closed, kind};
         checkPrimitive(geo, primitive, "add_primitive");
         requireNoViews(AttribClass::primitive, "add_primitive");
         geo.addShapePrimitive(primitive, key);
+    }
+
+    // Adds a primitive that names its points, so that several can share one: a line or curve, triangles or patches.
+    void addIndexedPrimitive(const std::vector<uint32_t>& points, bool closed, PrimKind kind, const std::string& key) {
+        Geometry& geo = geometry();
+        if (points.empty()) {
+            throw std::runtime_error("add_indexed_primitive: a primitive needs points");
+        }
+        requireNoViews(AttribClass::primitive, "add_indexed_primitive");
+        geo.addIndexedPrimitive(kind, points, closed);
+        if (!key.empty()) {
+            geo.setShapeKey(geo.primitiveCount() - 1, key);
+        }
+    }
+
+    const Primitive& primitiveAt(size_t index) {
+        const std::vector<Primitive>& all = geometry().primitives();
+        if (index >= all.size()) {
+            throw py::index_error("primitive " + std::to_string(index) + " does not exist");
+        }
+        return all[index];
+    }
+
+    // An indexed primitive has no run of points: its start is the first point it names.
+    py::tuple describe(const Primitive& primitive) {
+        const PrimPoints points = geometry().primPoints(primitive);
+        return py::make_tuple(points.empty() ? 0u : points.front(), points.size(), primitive.closed, primitive.kind);
     }
 
     AttribArray& stringAttrib(AttribClass cls, const std::string& name) {
@@ -190,12 +213,20 @@ private:
     }
 
     static void checkPrimitive(const Geometry& geo, const Primitive& primitive, const char* what) {
-        if (primitive.count == 0 || static_cast<size_t>(primitive.start) + primitive.count > geo.pointCount()) {
-            throw std::runtime_error(std::string(what) + ": a primitive of " + std::to_string(primitive.count) + " points from point " +
-                                     std::to_string(primitive.start) + " does not fit the " + std::to_string(geo.pointCount()) + " points");
+        const PrimPoints points = geo.primPoints(primitive);
+        const std::string problem = primitive.indexed ? geo.primitiveProblem(primitive) : std::string();
+        if (!problem.empty()) {
+            throw std::runtime_error(std::string(what) + ": " + problem);
+        }
+        if (!primitive.indexed && (points.empty() || static_cast<size_t>(points.front()) + points.size() > geo.pointCount())) {
+            throw std::runtime_error(std::string(what) + ": a primitive of " + std::to_string(points.size()) + " points from point " +
+                                     std::to_string(points.front()) + " does not fit the " + std::to_string(geo.pointCount()) + " points");
+        }
+        if (cellPoints(primitive.kind) != 0 && !primitive.indexed) {
+            throw std::runtime_error(std::string(what) + ": triangles and patches name their points, use add_indexed_primitive");
         }
         if (primitive.kind == PrimKind::cubic && cubicSegments(primitive) == 0) {
-            throw std::runtime_error(std::string(what) + ": a cubic primitive needs 3n+1 points (open) or 3n (closed), not " + std::to_string(primitive.count));
+            throw std::runtime_error(std::string(what) + ": a cubic primitive needs 3n+1 points (open) or 3n (closed), not " + std::to_string(points.size()));
         }
     }
 
@@ -571,21 +602,26 @@ void registerPythonNode(py::module_& module) {
             }, py::arg("start"), py::arg("count"), py::arg("closed") = false, py::arg("kind") = PrimKind::polyline, py::arg("key") = std::string(),
             "Adds a primitive over `count` points from point `start` (a cubic one needs 3n+1 points, or 3n when closed). A non-empty key makes it part "
             "of the shape with that key; primitives of one shape must be added one after the other. Refused while an array from prim_attrib is alive.")
-        .def("primitive", [](MutableGeometry& self, size_t index) {
-                const std::vector<Primitive>& all = self.geometry().primitives();
-                if (index >= all.size()) {
-                    throw py::index_error("primitive " + std::to_string(index) + " does not exist");
-                }
-                const Primitive& p = all[index];
-                return py::make_tuple(p.start, p.count, p.closed, p.kind);
-            }, py::arg("index"), "(start, count, closed, kind) of a primitive.")
+        .def("add_indexed_primitive", [](MutableGeometry& self, const std::vector<uint32_t>& points, bool closed, PrimKind kind, const std::string& key) {
+                self.addIndexedPrimitive(points, closed, kind, key);
+            }, py::arg("points"), py::arg("closed") = false, py::arg("kind") = PrimKind::polyline, py::arg("key") = std::string(),
+            "Adds a primitive that names its points, so several can share one: a line, a curve, triangles (3 points each) or coons and tensor patches "
+            "(12 and 16 each). Refused while an array from prim_attrib is alive.")
+        .def("primitive", [](MutableGeometry& self, size_t index) { return self.describe(self.primitiveAt(index)); }, py::arg("index"),
+            "(start, count, closed, kind) of a primitive; start is its first point. primitive_points gives the points of an indexed one.")
         .def("primitives", [](MutableGeometry& self) {
                 py::list result;
                 for (const Primitive& p : self.geometry().primitives()) {
-                    result.append(py::make_tuple(p.start, p.count, p.closed, p.kind));
+                    result.append(self.describe(p));
                 }
                 return result;
             }, "(start, count, closed, kind) of every primitive.")
+        .def("primitive_points", [](MutableGeometry& self, size_t index) {
+                const PrimPoints points = self.geometry().primPoints(self.primitiveAt(index));
+                return std::vector<uint32_t>(points.begin(), points.end());
+            }, py::arg("index"), "The indices of a primitive's points, in its order.")
+        .def("is_indexed", [](MutableGeometry& self, size_t index) { return self.primitiveAt(index).indexed; }, py::arg("index"),
+            "Whether a primitive names its points (they can be shared) rather than having a run of its own.")
         .def("shape_key", [](MutableGeometry& self, size_t index) { return self.geometry().shapeKey(index); }, py::arg("index"),
             "The key of the shape a primitive belongs to ('' for an anonymous one).")
         .def("set_shape_key", [](MutableGeometry& self, size_t index, const std::string& key) { self.geometry().setShapeKey(index, key); },

@@ -34,6 +34,16 @@ Geometry flattenCurves(const Geometry& in, float tolerance = 0.25f);
 // goes. The vertex list is renumbered. Curves that are not indexed come out as polylines of their points: flatten them first, as blast does.
 Geometry removePoints(const Geometry& in, const std::vector<char>& keepPoint, const std::vector<char>& keepPrim);
 
+// `in` with the lines and curves that are indexed given points of their own, for what writes values along each path: a shared point could hold
+// only one path's. Refuses meshes, as `name`. Points no primitive names go; without indexed primitives `in` comes back as it is.
+Geometry withOwnPoints(const Geometry& in, const char* name);
+
+// Whether a primitive is a mesh: triangles, Coons or tensor patches.
+bool hasMeshes(const Geometry& in);
+
+// For an operation that takes lines and curves only: throws std::runtime_error, "<name>: does not take meshes ...", when `in` has one.
+void refuseMeshes(const Geometry& in, const char* name);
+
 // The polyline operations below flatten curves first.
 Geometry resamplePolylines(const Geometry& in, size_t count, float spacing);
 Geometry subdividePolylines(const Geometry& in, int iterations);

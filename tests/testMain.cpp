@@ -14183,6 +14183,311 @@ TEST(plainGeometryPaysNothingForIndexedPrimitives) {
     CHECK(through < 3.0 * direct + 0.0005);  // wide, for a busy machine
 }
 
+// Lines and curves that share points, and with `meshes` triangles and a patch on the same points.
+Geometry auditInput(bool meshes) {
+    Geometry g;
+    g.resizePoints(14);
+    const float xs[] = {0, 30, 60, 60, 60, 30, 0, 0, 0, 20, 40, 20, 40, 90}, ys[] = {0, 0, 0, 30, 60, 60, 60, 40, 20, 20, 20, 40, 40, 90};
+    float* times = g.pointAttrib("t").data();
+    for (size_t i = 0; i < g.pointCount(); ++i) {
+        g.x()[i] = xs[i];
+        g.y()[i] = ys[i];
+        times[i] = 0.1f * static_cast<float>(i);
+    }
+    g.pointAttrib("value")[2] = 1.0f;
+    g.addIndexedPrimitive(PrimKind::polyline, {0, 1, 2, 3, 4});
+    g.addIndexedPrimitive(PrimKind::polyline, {2, 4, 6, 0}, true);
+    g.addIndexedPrimitive(PrimKind::cubic, {0, 9, 10, 2, 3, 12, 4});
+    if (meshes) {
+        g.addIndexedPrimitive(PrimKind::triangles, {0, 2, 4, 0, 4, 6});
+        g.addIndexedPrimitive(PrimKind::coons, {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 8});
+    }
+    return g;
+}
+
+namespace {
+
+// What a node does with indexed primitives; the table in curvy's docs/indexed-primitives-plan.md (DG-60) says the same.
+enum class Indexed {
+    kept,        // they come out as they went in, meshes too
+    rebuilt,     // lines and curves are read through their points and made anew; meshes are refused
+    linesOnly,   // lines and curves are kept; meshes are refused
+    anew,        // the output has none of the input's primitives
+    makesOwn,    // no geometry input
+    apart        // cannot cook on its own: a test below, or nothing of its own to settle
+};
+
+const std::map<std::string, Indexed>& indexedAudit() {
+    static const std::map<std::string, Indexed> table = [] {
+        std::map<std::string, Indexed> made;
+        const auto put = [&](Indexed what, const char* names) {
+            std::istringstream words(names);
+            for (std::string name; words >> name;) made[name] = what;
+        };
+        put(Indexed::kept,
+            "attractor attribBlur attribCreate attribString blast boids colorRamp copyToPoints edit groupByString lattice lloyd merge mirror mix noise null "
+            "adsr biquad delay fbSink fir voices oscillator particles polar relax remap render shapeTransform solver switch transform twist warp wave wrangle");
+        put(Indexed::rebuilt, "bevel calligraphy curveSample grow join offset pathMotion peak resample ribbon scatter smooth subdivide");
+        put(Indexed::linesOnly, "springs strokeClean strokeScatter");
+        put(Indexed::anew, "colonize flow fluid gasField streamlines trail voronoi");
+        put(Indexed::makesOwn, "circle ellipse fbSource fileRead fileTrail generate geometry instance line lsystem polygon reactionDiffusion rect star");
+        put(Indexed::apart, "fileCache flatten foreach imageOut samplePlayer sort subnet subnet0 subnet2 subnet3 subnet4 subnetInput");
+        return made;
+    }();
+    return table;
+}
+
+// What a node needs to cook the audit's input at all.
+void prepareForAudit(Node& node, const std::string& type) {
+    if (type == "attribBlur" || type == "colorRamp" || type == "remap") node.setString("attribute", "value");
+    if (type == "lattice") {
+        node.setFloat("columns", 7.0f);
+        node.setFloat("rows", 2.0f);
+    }
+}
+
+GeometryHandle cookWith(const std::string& type, const Geometry& in, const std::function<void(Node&)>& set) {
+    Network net;
+    const NodeId source = net.addNode("geometry", "source");
+    net.node(source).setGeometryParam("geometry", std::make_shared<Geometry>(in));
+    const NodeId id = net.addNode(type, "tested");
+    set(net.node(id));
+    const int inputs = net.node(id).inputCount();
+    for (int i = 0; i < inputs; ++i) net.connect(source, id, i);
+    return net.cook(id);
+}
+
+std::string errorOf(const std::function<void()>& call) {
+    try {
+        call();
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return "";
+}
+
+bool startsWithPrimitives(const Geometry& out, const Geometry& in) {
+    if (out.primitiveCount() < in.primitiveCount()) return false;
+    for (size_t p = 0; p < in.primitiveCount(); ++p) {
+        const Primitive &a = out.primitives()[p], &b = in.primitives()[p];
+        if (a.kind != b.kind || a.closed != b.closed || !a.indexed || pointsOf(out, p) != pointsOf(in, p)) return false;
+    }
+    return true;
+}
+
+Geometry auditInputFor(const std::string& type, bool meshes) {
+    Geometry in = auditInput(meshes);
+    if (type == "groupByString") in.attrib(AttribClass::point, "label", AttribType::string);
+    if (type == "trail") {
+        in.pointAttrib("vx");
+        in.pointAttrib("vy");
+    }
+    return in;
+}
+
+}  // namespace
+
+TEST(everyNodeTypeSaysWhatItDoesWithIndexedPrimitives) {
+    Network first;  // registers the built-in types
+    for (const auto& [type, what] : indexedAudit()) {
+        if (!NodeRegistry::instance().has(type)) throw std::runtime_error("the table names a node type that is gone: " + type);
+        if (what == Indexed::makesOwn || what == Indexed::apart) continue;
+        for (const bool meshes : {false, true}) {
+            const Geometry in = auditInputFor(type, meshes);
+            GeometryHandle out;
+            const std::string error = errorOf([&] { out = cookWith(type, in, [&](Node& node) { prepareForAudit(node, type); }); });
+            if (meshes && (what == Indexed::rebuilt || what == Indexed::linesOnly)) {
+                if (error.find("does not take meshes") == std::string::npos) throw std::runtime_error(type + " should refuse a mesh: '" + error + "'");
+                continue;
+            }
+            if (!error.empty()) throw std::runtime_error(type + ": " + error);
+            const bool kept = startsWithPrimitives(*out, in);
+            if (what != Indexed::anew && what != Indexed::rebuilt && !kept) throw std::runtime_error(type + " changed the primitives it should keep");
+            for (const Primitive& p : out->primitives()) CHECK(out->primitiveProblem(p).empty());
+        }
+    }
+}
+
+TEST(everyBuiltInNodeTypeIsInTheIndexedAudit) {
+    Network first;
+    const NodeRegistry& registry = NodeRegistry::instance();
+    for (const std::string& type : registry.typeNames()) {
+        if (registry.assetText(type) != nullptr || type.rfind("test", 0) == 0 || type == "offsetX") continue;  // of other tests
+        if (indexedAudit().count(type) == 0) throw std::runtime_error("a node type without an entry in indexedAudit(): " + type);
+    }
+}
+
+// A node that reads lines and curves through their points makes of shared points what it makes of the same paths with points of their own.
+TEST(nodesThatRebuildPathsGiveTheSameForSharedPointsAsForOwnPoints) {
+    const Geometry shared = auditInput(false);
+    const Geometry own = withOwnPoints(shared, "test");
+    CHECK(!own.hasVertices() && own.pointCount() == 16 && own.primitiveCount() == 3);
+    const auto set = [](Node& node) {
+        if (node.typeName() == "strokeClean") node.setFloat("simplify", 0.5f);
+        if (node.typeName() == "join") node.setFloat("distance", 1.0f);
+        if (node.typeName() == "offset" || node.typeName() == "bevel") node.setFloat("distance", 3.0f);
+        if (node.typeName() == "resample") node.setFloat("spacing", 7.0f);
+    };
+    for (const char* type : {"bevel", "calligraphy", "curveSample", "flatten", "grow", "join", "offset", "pathMotion", "resample", "ribbon", "scatter", "strokeClean", "subdivide"}) {
+        const GeometryHandle a = cookWith(type, shared, set), b = cookWith(type, own, set);
+        const auto fail = [&](const char* what) { throw std::runtime_error(std::string(type) + ": " + what); };
+        if (a->primitiveCount() != b->primitiveCount()) fail("another number of primitives");
+        for (size_t p = 0; p < a->primitiveCount(); ++p) {
+            const Points pa = pointsOf(*a, p), pb = pointsOf(*b, p);
+            if (pa.size() != pb.size() || a->primitives()[p].closed != b->primitives()[p].closed || a->primitives()[p].kind != b->primitives()[p].kind) fail("another primitive");
+            for (size_t i = 0; i < pa.size(); ++i) {
+                if (a->x()[pa[i]] != b->x()[pb[i]] || a->y()[pa[i]] != b->y()[pb[i]]) fail("another place for a point");
+            }
+        }
+        if (a->primitiveCount() == 0) {
+            if (a->pointCount() != b->pointCount() || a->pointCount() == 0) fail("another number of points");
+            for (size_t i = 0; i < a->pointCount(); ++i) {
+                if (a->x()[i] != b->x()[i] || a->y()[i] != b->y()[i]) fail("another place for a point");
+            }
+        }
+    }
+    // The pieces a stroke's artwork is set along count on the path only.
+    const auto along = [](const Geometry& path) {
+        Network net;
+        const NodeId source = net.addNode("geometry", "source"), art = net.addNode("circle", "art"), id = net.addNode("strokeScatter", "tested");
+        net.node(source).setGeometryParam("geometry", std::make_shared<Geometry>(path));
+        net.connect(source, id, 0);
+        net.connect(art, id, 1);
+        return net.cook(id);
+    };
+    CHECK(sameGeometry(*along(shared), *along(own)));
+}
+
+TEST(aSharedPointMovesOnceWhenItsPathsAreSmoothedOrPushedOut) {
+    Geometry g;  // a square whose corner 2 a second, open line passes through and a third one ends on
+    g.resizePoints(8);
+    const float xs[] = {0, 10, 10, 0, 20, 20, 0, 0}, ys[] = {0, 0, 10, 10, 10, 20, 30, 20};
+    for (size_t i = 0; i < 8; ++i) {
+        g.x()[i] = xs[i];
+        g.y()[i] = ys[i];
+    }
+    g.addIndexedPrimitive(PrimKind::polyline, {0, 1, 2, 3}, true);
+    g.addIndexedPrimitive(PrimKind::polyline, {4, 2, 5});
+    const auto once = [](Node& node) {
+        node.setFloat("iterations", 1.0f);
+        node.setFloat("strength", 1.0f);
+        if (node.hasFloat("preserve")) node.setFloat("preserve", 0.0f);
+    };
+    const GeometryHandle smooth = cookWith("smooth", g, once);
+    CHECK(smooth->pointCount() == 8 && smooth->hasVertices());
+    CHECK_NEAR(smooth->x()[4], 20.0f);  // ends stay
+    CHECK_NEAR(smooth->x()[6], 0.0f);   // so does a point of no path
+    CHECK(smooth->x()[2] != 10.0f && std::isfinite(smooth->x()[2]));
+    g.addIndexedPrimitive(PrimKind::polyline, {6, 7, 2});
+    const GeometryHandle held = cookWith("smooth", g, once);
+    CHECK_NEAR(held->x()[2], 10.0f);  // a path ends there
+    CHECK(held->x()[0] != 0.0f);
+
+    const GeometryHandle peak = cookWith("peak", g, [](Node& node) { node.setFloat("amount", 2.0f); });
+    CHECK(peak->pointCount() == 8 && peak->hasVertices());
+    for (size_t i = 0; i < 8; ++i) CHECK(std::hypot(peak->x()[i] - xs[i], peak->y()[i] - ys[i]) < 2.001f);
+
+    Geometry mesh = sharedSample();  // with normals given nothing has to be worked out from the paths
+    float* nx = mesh.pointAttrib("nx").data();
+    mesh.pointAttrib("ny");
+    for (size_t i = 0; i < mesh.pointCount(); ++i) nx[i] = 1.0f;
+    const GeometryHandle pushed = cookWith("peak", mesh, [](Node& node) { node.setFloat("amount", 2.0f); });
+    CHECK(pointsOf(*pushed, 1) == pointsOf(mesh, 1));
+    CHECK_NEAR(pushed->x()[2], 2.0f);
+}
+
+TEST(sortAndForeachKeepPointsShared) {
+    Geometry g = sharedSample();
+    const GeometryHandle sorted = cookWith("sort", g, [](Node& node) {
+        node.setString("class", "primitive");
+        node.setString("key", "index");
+        node.setFloat("reverse", 1.0f);
+    });
+    CHECK(sorted->pointCount() == 8 && sorted->primitives()[2].kind == PrimKind::triangles);
+    CHECK(pointsOf(*sorted, 0) == pointsOf(g, 3) && pointsOf(*sorted, 2) == pointsOf(g, 1));
+    CHECK(sorted->findAttrib(AttribClass::primitive, "id")->ints()[0] == 30);
+    CHECK(errorOf([&] {
+        cookWith("sort", g, [](Node& node) {
+            node.setString("class", "primitive");
+            node.setString("key", "length");
+        });
+    }).find("does not take meshes") != std::string::npos);
+
+    Network net;
+    const NodeId source = net.addNode("geometry", "source"), loop = net.addNode("foreach", "loop");
+    net.node(source).setGeometryParam("geometry", std::make_shared<Geometry>(g));
+    net.connect(source, loop);
+    Network& inside = static_cast<SubnetNode&>(net.node(loop)).network();
+    inside.setDisplayNode(inside.addNode("subnetInput", "in"));
+    const GeometryHandle pieces = net.cook(loop);
+    CHECK(pieces->primitiveCount() == 4 && pieces->pointCount() == 2 + 4 + 3 + 4);  // each piece has the points it names once
+    CHECK(pieces->primitives()[1].kind == PrimKind::triangles && pointsOf(*pieces, 1) == Points({2, 3, 4, 2, 4, 5}));
+}
+
+TEST(simulationsRunOnSharedPoints) {
+    for (const char* type : {"particles", "springs", "boids"}) {
+        Network net;
+        const NodeId source = net.addNode("geometry", "source"), id = net.addNode(type, "tested");
+        net.node(source).setGeometryParam("geometry", std::make_shared<Geometry>(auditInput(false)));
+        net.connect(source, id, 0);
+        net.setTime(0.2);
+        const GeometryHandle out = net.cook(id);
+        CHECK(out->pointCount() == 14 && startsWithPrimitives(*out, auditInput(false)));
+    }
+    OneParticle plain(5.0f, 0.5f), shared(5.0f, 0.5f);
+    Geometry line;
+    line.resizePoints(3);
+    line.x()[0] = 10.0f;  // named the other way round
+    line.x()[1] = 5.0f;
+    Geometry own = line;
+    line.addIndexedPrimitive(PrimKind::polyline, {2, 1, 0});
+    own.x()[0] = 0.0f;
+    own.x()[2] = 10.0f;
+    own.addPrimitive({0, 3, false});
+    const auto guided = [](OneParticle& p, const Geometry& guide) {
+        const NodeId id = p.net.addNode("geometry", "guide");
+        p.net.node(id).setGeometryParam("geometry", std::make_shared<Geometry>(guide));
+        p.net.connect(id, p.sim, 1);
+        p.net.node(p.sim).setFloat("follow", 4.0f);
+        p.net.node(p.sim).setFloat("followRadius", 1.0f);
+        return p.at(0.2)->findAttrib(AttribClass::point, "vx")->at(0);
+    };
+    const float vx = guided(plain, own);
+    CHECK(vx > 0.1f);
+    CHECK_NEAR(guided(shared, line), vx);
+    OneParticle meshed(5.0f, 0.5f);
+    CHECK(errorOf([&] { guided(meshed, auditInput(true)); }).find("does not take meshes") != std::string::npos);
+}
+
+TEST(flattenLeavesMeshesAndSharedPointsAlone) {
+    const Geometry g = auditInput(true);
+    const GeometryHandle flat = cookWith("flatten", g, [](Node&) {});
+    CHECK(flat->primitiveCount() == 5 && flat->primitives()[2].kind == PrimKind::polyline && !flat->primitives()[2].indexed);
+    CHECK(flat->primitives()[3].kind == PrimKind::triangles && flat->primitives()[4].kind == PrimKind::coons);
+    CHECK(pointsOf(*flat, 0)[2] == pointsOf(*flat, 1)[0]);  // still one point
+}
+
+TEST(pathMotionGivesEachPathPointsOfItsOwn) {
+    Geometry g = auditInput(false);
+    PathMotion::compute(g);
+    CHECK(!g.hasVertices() && g.pointCount() == 16);
+    CHECK_NEAR(g.pointAttrib("s")[4], 120.0f);
+    CHECK_NEAR(g.pointAttrib("s")[5], 0.0f);
+    Geometry mesh = auditInput(true);
+    CHECK(refused([&] { PathMotion::compute(mesh); }));
+}
+
+TEST(svgExportOutlinesTheCellsOfAMesh) {
+    const std::string svg = geometryToSvg(auditInput(true));
+    const auto times = [&](const std::string& what) {
+        size_t found = 0;
+        for (size_t at = svg.find(what); at != std::string::npos; at = svg.find(what, at + 1)) ++found;
+        return found;
+    };
+    CHECK(times("<polyline") == 1 && times("<polygon") == 3);  // the closed line and two triangles
+    CHECK(times("<path") == 2);                                // the curve and the patch
+}
+
 int main(int argc, char** argv) {
     int failed = 0;
     size_t ran = 0;
