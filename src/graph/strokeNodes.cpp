@@ -107,7 +107,8 @@ public:
     }
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
-        const Geometry& src = *in[0];
+        Geometry lines;
+        const Geometry& src = withoutPaintMeshes(*in[0], lines);
         refuseMeshes(src, "strokeClean");
         const float simplify = getFloat("simplify"), minDistance = getFloat("minDistance"), minTime = getFloat("minTime");
         const float followTolerance = getFloat("followTolerance");
@@ -358,7 +359,8 @@ public:
     }
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
-        const Geometry& src = *in[0];
+        Geometry lines;
+        const Geometry& src = withoutPaintMeshes(*in[0], lines);
         refuseMeshes(src, "calligraphy");
         const float width = getFloat("width"), roundness = getFloat("roundness");
         if (!(width > 0.0f) || !(roundness > 0.0f) || roundness > 100.0f) {
@@ -468,7 +470,8 @@ public:
     }
 
     GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override {
-        const Geometry& path = *in[0];
+        Geometry lines;
+        const Geometry& path = withoutPaintMeshes(*in[0], lines);
         const Geometry& art = *in[1];
         const double size = getFloat("size"), spacing = getFloat("spacing");
         if (!(size > 0.0) || !(spacing > 0.0)) {

@@ -511,7 +511,9 @@ json5::value writeNode(json5::builder& b, const Network& net, NodeId id, bool wi
 
     if (withInputs && n.inputCount() > 0) {
         b.push_array();
-        for (int i = 0; i < n.inputCount(); ++i) b += json5::value(static_cast<double>(net.inputOf(id, i)));
+        int count = n.inputCount();
+        while (count > 1 && n.inputOptional(count - 1) && net.inputOf(id, count - 1) == invalidNodeId) --count;
+        for (int i = 0; i < count; ++i) b += json5::value(static_cast<double>(net.inputOf(id, i)));
         b["inputs"] = b.pop();
     }
 
@@ -1001,6 +1003,7 @@ void loadNode(Network& net, const json5::value& nv, size_t index, std::vector<st
             inputs = std::move(upgrade.inputs);
             inputs.resize(static_cast<size_t>(n.inputCount()), invalidNodeId);
         } else {
+            while (!n.hasVariableInputs() && static_cast<int>(inputs.size()) < n.inputCount() && n.inputOptional(static_cast<int>(inputs.size()))) inputs.push_back(invalidNodeId);
             if (!n.hasVariableInputs() && inputs.size() != static_cast<size_t>(n.inputCount())) fail(inputsWhere + " must be an array of " + std::to_string(n.inputCount()) + " ids");
             const std::map<std::string, std::string> renames = readNodeBody(n, nv, true);
             readNodeGraph(n, nv);

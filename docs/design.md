@@ -592,6 +592,7 @@ Topology nodes are ordinary (non-fused) nodes in `graph/topologyNodes.cpp`; the 
 points and a blend factor) and built by `gatherPoints`, which interpolates float attributes and takes the nearer
 point's value for ints (ties take the later point); primitive attributes are carried with `transferPrimAttribs`.
 - `circle`: closed polygon generator (count, radius, center).
+- `meshGrid`: a grid of Coons patches with a colour at each corner ([indexedPrimitives.md](indexedPrimitives.md)).
 - `rect`, `ellipse`, `polygon`, `star`: generators of one closed cubic path each (`PrimKind::cubic`), built by the free functions in
   `geo/shapePaths.h` (`rectPath`, `ellipsePath`, `polygonPath`, `starPath`, `roundedPolygonPath`), which run clockwise on a y-down page.
   - `rect`: `x`, `y` (top-left), `width`, `height`, `radius` (corner radius), `rotation` (degrees, about the centre).

@@ -357,6 +357,10 @@ public:
     // Merge nodes accept any number of inputs in cook, so the network flattens trees of them into one task.
     virtual bool isMerge() const { return false; }
 
+    // Whether the node cooks without this input. An unconnected one is left out of what cook gets, so only the last inputs can be optional. Files
+    // leave it out while it is unconnected, and load without it.
+    virtual bool inputOptional(int) const { return false; }
+
     // Nodes with variable inputs start with inputCount() inputs and the network keeps exactly one unconnected input after
     // the last connected one; unconnected inputs are skipped when cooking.
     virtual bool hasVariableInputs() const { return false; }

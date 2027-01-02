@@ -14141,6 +14141,93 @@ TEST(graphsKeepIndexedPrimitivesAndSnapshotsShareTheirList) {
     CHECK(!sameGraph(after, snapshotNetwork(net, &after)));  // only the list differs
 }
 
+TEST(aMeshGridSharesItsPointsAndBlendsItsColours) {
+    Network net;
+    const NodeId grid = net.addNode("meshGrid");
+    net.node(grid).setFloat("rows", 2.0f);
+    net.node(grid).setFloat("columns", 3.0f);
+    net.node(grid).setFloat("x", 10.0f);
+    net.node(grid).setFloat("width", 30.0f);
+    net.node(grid).setString("colors", "2x2 0 0 0 1; 1 0 0 1; 0 1 0 0; 1 1 0 0");
+    GeometryHandle mesh = net.cook(grid);
+    CHECK(mesh->primitiveCount() == 1 && mesh->primitives()[0].kind == PrimKind::coons && mesh->primPoints(mesh->primitives()[0]).size() == 6 * 12);
+    CHECK(mesh->pointCount() == 12 + 2 * 9 + 2 * 8);  // corners, and two handles for each edge
+    const Points points = pointsOf(*mesh, 0);
+    size_t inner = 0;
+    for (uint32_t i = 0; i < points.size(); ++i) {
+        if (points[i] == 5) ++inner;
+        // An edge's handles are at its thirds.
+        if (i % 3 == 0) CHECK_NEAR(mesh->x()[points[i + 1]] * 3.0f, mesh->x()[points[i]] * 2.0f + mesh->x()[points[i % 12 == 9 ? i - 9 : i + 3]]);
+    }
+    CHECK(inner == 4);  // the corner inside is one point of four patches
+    CHECK_NEAR(mesh->x()[5], 20.0f);
+    CHECK_NEAR(mesh->y()[5], 0.5f);
+    CHECK_NEAR((*mesh->findPointAttrib("Cd.x"))[5], 1.0f / 3.0f);
+    CHECK_NEAR((*mesh->findPointAttrib("Cd.y"))[5], 0.5f);
+    CHECK_NEAR((*mesh->findPointAttrib("alpha"))[5], 0.5f);
+    for (const char* bad : {"", "2x2 1 1 1 1", "0x1", "2y1 1 1 1 1; 1 1 1 1", "1x1 1 1 1 red"}) {
+        net.node(grid).setString("colors", bad);
+        net.markDirty(grid);
+        CHECK(refused([&] { net.cook(grid); }));
+    }
+}
+
+class OptionalInputNode : public Node {
+public:
+    OptionalInputNode() : Node("testOptionalInput", 2) {}
+    bool inputOptional(int index) const override { return index == 1; }
+    GeometryHandle cook(CookContext&, const std::vector<GeometryHandle>& in) override { return in.back(); }
+};
+
+TEST(anOptionalInputMayStayUnwired) {
+    static const bool registered = (NodeRegistry::instance().registerType("testOptionalInput", [] { return std::make_unique<OptionalInputNode>(); }), true);
+    CHECK(registered);
+    Network net;
+    const NodeId circle = net.addNode("circle"), rect = net.addNode("rect"), node = net.addNode("testOptionalInput");
+    CHECK(refused([&] { net.cook(node); }));
+    net.connect(circle, node, 0);
+    const size_t points = net.cook(circle)->pointCount();
+    CHECK(net.cook(node)->pointCount() == points);
+    const std::string unwired = saveNetwork(net);
+    net.connect(rect, node, 1);
+    CHECK(net.cook(node)->pointCount() == net.cook(rect)->pointCount());
+    const std::string wired = saveNetwork(net);
+    CHECK(wired != unwired);
+    for (const std::string& text : {unwired, wired}) {
+        Network back;
+        loadNetwork(back, text);
+        CHECK(back.node(node).inputCount() == 2 && saveNetwork(back) == text);
+        CHECK(back.inputOf(node, 1) == (text == wired ? rect : invalidNodeId));
+        CHECK(back.cook(node)->pointCount() == net.cook(text == wired ? rect : circle)->pointCount());
+    }
+    net.disconnect(node, 1);
+    CHECK(saveNetwork(net) == unwired);
+}
+
+TEST(strokeNodesLeaveOutCellsThatArePaint) {
+    Geometry shape;
+    shape.resizePoints(5);
+    shape.x()[1] = shape.x()[2] = 40.0f;
+    shape.y()[2] = 30.0f;
+    shape.y()[4] = 9.0f;
+    shape.addIndexedPrimitive(PrimKind::polyline, {0, 1, 2});
+    shape.addIndexedPrimitive(PrimKind::triangles, {0, 3, 4});
+    Geometry lines;
+    CHECK(&withoutPaintMeshes(shape, lines) == &shape);
+    CHECK(refused([&] { resamplePolylines(shape, 10, 0.0f); }));
+    AttribArray& marks = shape.attrib(AttribClass::primitive, paintMeshAttrib, AttribType::string);
+    marks.ints()[1] = marks.intern("fill 7");
+    CHECK(withoutPaintMeshes(shape, lines).primitiveCount() == 1 && !hasMeshes(lines));
+    Network net;
+    const NodeId source = net.addNode("geometry");
+    net.node(source).setGeometryParam("geometry", std::make_shared<const Geometry>(shape));
+    for (const char* type : {"resample", "subdivide", "curveSample", "ribbon", "scatter", "strokeClean", "calligraphy"}) {
+        const NodeId node = net.addNode(type);
+        net.connect(source, node);
+        CHECK(!hasMeshes(*net.cook(node)) && net.cook(node)->pointCount() > 0);
+    }
+}
+
 TEST(transformsAndWranglesMoveASharedPointOnce) {
     Network net;
     const NodeId shape = net.addNode("geometry"), transform = net.addNode("transform"), wrangle = net.addNode("wrangle");
@@ -14230,7 +14317,7 @@ const std::map<std::string, Indexed>& indexedAudit() {
         put(Indexed::rebuilt, "bevel calligraphy curveSample grow join offset pathMotion peak resample ribbon scatter smooth subdivide");
         put(Indexed::linesOnly, "springs strokeClean strokeScatter");
         put(Indexed::anew, "colonize flow fluid gasField streamlines trail voronoi");
-        put(Indexed::makesOwn, "circle ellipse fbSource fileRead fileTrail generate geometry instance line lsystem polygon reactionDiffusion rect star");
+        put(Indexed::makesOwn, "circle ellipse fbSource fileRead fileTrail generate geometry instance line lsystem meshGrid polygon reactionDiffusion rect star");
         put(Indexed::apart, "fileCache flatten foreach imageOut samplePlayer sort subnet subnet0 subnet2 subnet3 subnet4 subnetInput");
         return made;
     }();

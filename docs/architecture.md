@@ -125,7 +125,10 @@ of the picture, linear colour, stops, how much is covered); the renderer fills i
 A network has two display nodes: `displayNode()`, which is cooked and shown, and `imageDisplayNode()`, the end of the chain of image nodes
 between a renderer and the picture people see. Both are saved (`"display"`, `"imageDisplay"`; the second only when set) and undone.
 
-**`NodeRegistry`** maps type names to creators. The built-in types are `line`, `circle`, the closed cubic shapes `rect`, `ellipse`, `polygon` and `star` (design.md, "Topology nodes"), `transform`, `wrangle`,
+An input a node calls optional (`Node::inputOptional`) may stay unwired: `cook` then gets one input fewer, so only the last ones can be optional. Unwired optional inputs at the end are not
+saved, and a file with fewer inputs than the node has loads when the missing ones are optional.
+
+**`NodeRegistry`** maps type names to creators. The built-in types are `line`, `circle`, `meshGrid`, the closed cubic shapes `rect`, `ellipse`, `polygon` and `star` (design.md, "Topology nodes"), `transform`, `wrangle`,
 `merge`, `attribCreate`, `null`, `resample`, `subdivide`, `flatten`, `copyToPoints`, `blast`, `mirror` (reflections and n-fold copies, `symmetry()` in `src/geo/topology.cpp`), `attribString` and `groupByString` ([strings.md](strings.md)), the point and image nodes
 `generate`, `scatter`, `noise`, `warp`, `colorRamp`, `relax`, `attribBlur`, `wave`, `oscillator`, `pathMotion` and `strokeClean` ([strokes.md](strokes.md)), `remap` ([ramps.md](ramps.md)), `attractor`, `flow`, `voronoi`, `lloyd`, `particles`, `gasField`, `boids`, `springs`, `grow`, `streamlines`, `fluid`, `colonize`, `reactionDiffusion`, `lsystem`, `curveSample`, `ribbon`, `trail`, the curve and layout nodes `smooth`, `offset`, `sort`, `join`, `bevel`, `polar`, `twist`, `peak`, `lattice` and `switch` ([shapes.md](shapes.md)) and `render` (see
 [fx.md](fx.md); sources in `src/graph/generateNodes.cpp`, `fxNodes.cpp`, `patternNodes.cpp` and `particleNodes.cpp`, the splat renderer in `src/geo/raster.cpp`), `subnet0` ... `subnet4`,

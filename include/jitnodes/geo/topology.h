@@ -44,6 +44,12 @@ bool hasMeshes(const Geometry& in);
 // For an operation that takes lines and curves only: throws std::runtime_error, "<name>: does not take meshes ...", when `in` has one.
 void refuseMeshes(const Geometry& in, const char* name);
 
+// The primitive attribute (a string, empty on the rest) that marks cells which are in a shape as its paint, a mesh gradient, not as a part of its
+// outline. What draws a stroke along a shape's paths leaves those out instead of refusing them.
+inline constexpr const char* paintMeshAttrib = "paint.mesh";
+// `in` itself, or when it has such cells `lines`, which is filled with the rest of it.
+const Geometry& withoutPaintMeshes(const Geometry& in, Geometry& lines);
+
 // The polyline operations below flatten curves first.
 Geometry resamplePolylines(const Geometry& in, size_t count, float spacing);
 Geometry subdividePolylines(const Geometry& in, int iterations);

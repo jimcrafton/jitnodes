@@ -2,6 +2,7 @@
 #include <cmath>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 #include "jitnodes/geo/shapePaths.h"
@@ -67,6 +68,116 @@ public:
         }
         if (n) geo->addShapePrimitive({0, static_cast<uint32_t>(n), true}, ctx.shapeKey());
         return geo;
+    }
+};
+
+// A grid of Coons patches that share their corners and edges, with a colour at each point (docs/indexedPrimitives.md).
+class MeshGridNode : public Node {
+public:
+    MeshGridNode() : Node("meshGrid", 0) {
+        for (const char* name : {"rows", "columns"}) {
+            declareFloat(name, 3.0f);
+            tagParam(name, "unit:1");
+        }
+        declareFloat("x", 0.0f);
+        declareFloat("y", 0.0f);
+        declareFloat("width", 1.0f);
+        declareFloat("height", 1.0f);
+        // "<columns>x<rows> r g b a; r g b a; ...": colours at even places over the grid, row by row; any number of them, blended in between.
+        declareString("colors", "2x2 1 0.35 0.2 1; 1 0.8 0.3 1; 0.35 0.2 0.8 1; 0.2 0.7 0.9 1");
+    }
+
+    bool floatMinimum(const std::string& name, float& value) const override {
+        if (name != "rows" && name != "columns") return Node::floatMinimum(name, value);
+        value = 1.0f;
+        return true;
+    }
+
+    bool floatMaximum(const std::string& name, float& value) const override {
+        if (name != "rows" && name != "columns") return Node::floatMaximum(name, value);
+        value = 64.0f;
+        return true;
+    }
+
+    GeometryHandle cook(CookContext& ctx, const std::vector<GeometryHandle>&) override {
+        const auto count = [this](const char* name) { return static_cast<uint32_t>(std::lround(std::clamp(getFloat(name), 1.0f, 64.0f))); };
+        const uint32_t rows = count("rows"), columns = count("columns");
+        auto geo = std::make_shared<Geometry>();
+        const size_t corners = size_t(rows + 1) * (columns + 1), across = size_t(rows + 1) * columns * 2, down = size_t(rows) * (columns + 1) * 2;
+        geo->resizePoints(corners + across + down);
+        float *x = geo->x(), *y = geo->y();
+        float* channels[4] = {geo->pointAttrib("Cd.x").data(), geo->pointAttrib("Cd.y").data(), geo->pointAttrib("Cd.z").data(), geo->pointAttrib("alpha").data()};
+        const Colors colors = readColors(getString("colors"));
+        // u and v count patches: the handles are at thirds.
+        const auto put = [&](size_t i, float u, float v) {
+            u /= static_cast<float>(columns);
+            v /= static_cast<float>(rows);
+            x[i] = getFloat("x") + getFloat("width") * u;
+            y[i] = getFloat("y") + getFloat("height") * v;
+            for (size_t c = 0; c < 4; ++c) channels[c][i] = colors.at(u, v, c);
+        };
+        const auto corner = [&](uint32_t r, uint32_t c) { return r * (columns + 1) + c; };
+        const auto onRow = [&](uint32_t r, uint32_t c, uint32_t k) { return static_cast<uint32_t>(corners) + (r * columns + c) * 2 + k; };
+        const auto onColumn = [&](uint32_t r, uint32_t c, uint32_t k) { return static_cast<uint32_t>(corners + across) + (r * (columns + 1) + c) * 2 + k; };
+        for (uint32_t r = 0; r <= rows; ++r) {
+            for (uint32_t c = 0; c <= columns; ++c) {
+                const float u = static_cast<float>(c), v = static_cast<float>(r);
+                put(corner(r, c), u, v);
+                for (uint32_t k = 0; k < 2; ++k) {
+                    const float third = static_cast<float>(k + 1) / 3.0f;
+                    if (c < columns) put(onRow(r, c, k), u + third, v);
+                    if (r < rows) put(onColumn(r, c, k), u, v + third);
+                }
+            }
+        }
+        std::vector<uint32_t> points;
+        points.reserve(size_t(rows) * columns * 12);
+        for (uint32_t r = 0; r < rows; ++r) {
+            for (uint32_t c = 0; c < columns; ++c) {
+                points.insert(points.end(), {corner(r, c), onColumn(r, c, 0), onColumn(r, c, 1), corner(r + 1, c), onRow(r + 1, c, 0), onRow(r + 1, c, 1),
+                                             corner(r + 1, c + 1), onColumn(r, c + 1, 1), onColumn(r, c + 1, 0), corner(r, c + 1), onRow(r, c, 1), onRow(r, c, 0)});
+            }
+        }
+        geo->addIndexedPrimitive(PrimKind::coons, points);
+        geo->setShapeKey(0, ctx.shapeKey());
+        return geo;
+    }
+
+private:
+    struct Colors {
+        size_t columns = 1, rows = 1;
+        std::vector<float> values = {1.0f, 1.0f, 1.0f, 1.0f};
+
+        float at(float u, float v, size_t channel) const {
+            const float x = u * static_cast<float>(columns - 1), y = v * static_cast<float>(rows - 1);
+            const size_t c = std::min(static_cast<size_t>(std::max(x, 0.0f)), columns - 1), r = std::min(static_cast<size_t>(std::max(y, 0.0f)), rows - 1);
+            const size_t c1 = std::min(c + 1, columns - 1), r1 = std::min(r + 1, rows - 1);
+            const float s = x - static_cast<float>(c), t = y - static_cast<float>(r);
+            const auto value = [&](size_t row, size_t column) { return values[(row * columns + column) * 4 + channel]; };
+            return (value(r, c) * (1.0f - s) + value(r, c1) * s) * (1.0f - t) + (value(r1, c) * (1.0f - s) + value(r1, c1) * s) * t;
+        }
+    };
+
+    Colors readColors(const std::string& text) const {
+        Colors made;
+        std::string spaced = text;
+        for (char& c : spaced) {
+            if (c == ';') c = ' ';
+        }
+        std::istringstream in(spaced);
+        size_t columns = 0, rows = 0;
+        char by = 0;
+        std::vector<float> values;
+        if (in >> columns >> by >> rows && by == 'x') {
+            for (float value; in >> value;) values.push_back(value);
+        }
+        if (columns < 1 || rows < 1 || columns > 1024 || rows > 1024 || values.size() != columns * rows * 4) {
+            throw std::runtime_error(name() + ": colors is not \"<columns>x<rows> r g b a; r g b a; ...\" with a colour for each place");
+        }
+        made.columns = columns;
+        made.rows = rows;
+        made.values = std::move(values);
+        return made;
     }
 };
 
@@ -355,6 +466,7 @@ void registerTopologyNodes() {
     add<EllipseNode>("ellipse", "Ellipse of cubic curves: centre, radii, rotation");
     add<PolygonNode>("polygon", "Regular polygon: sides, radius, corner radius");
     add<StarNode>("star", "Star: points, outer and inner radius, corner radius");
+    add<MeshGridNode>("meshGrid", "Grid of colour patches with shared corners: a mesh gradient");
     add<ResampleNode>("resample", "Even point spacing along curves, by count or spacing");
     add<SubdivideNode>("subdivide", "Add points between existing points, over several iterations");
     add<FlattenNode>("flatten", "Turn cubic curves into polylines within a tolerance");

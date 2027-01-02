@@ -61,5 +61,11 @@ is not in it fails a test):
 - It refuses meshes: the nodes of the second group, `smooth`, `springs`, the path of `strokeScatter`, and `peak` unless the points have `nx` and `ny`.
   The error ends in "does not take meshes (triangles or patches), only lines and curves".
 
+Cells marked in the primitive string attribute `paint.mesh` are a shape's paint, not a part of its outline. `resample`, `subdivide`, `curveSample`, `ribbon`,
+`scatter`, `strokeClean`, `calligraphy` and the path of `strokeScatter` leave those out (`withoutPaintMeshes`) and work on the rest.
+
+`meshGrid` makes `rows` by `columns` (1 to 64) Coons patches with shared corners and handles over the box `x`, `y`, `width`, `height`. `colors` is
+"<columns>x<rows> r g b a; ...", row by row, blended to the corners there are, as the point attributes `Cd.x`, `Cd.y`, `Cd.z` and `alpha`.
+
 For a new node, `topology.h` has `refuseMeshes(geo, name)`, `hasMeshes(geo)` and `withOwnPoints(geo, name)`. Read points through `primPoints`, never
 from `start`.

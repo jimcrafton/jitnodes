@@ -226,8 +226,8 @@ public:
         const float offset = getFloat("offset");
         const uint32_t seed = seedOf(getFloat("seed"));
 
-        Geometry flat;
-        const Geometry* shape = in[0].get();
+        Geometry flat, lines;
+        const Geometry* shape = &withoutPaintMeshes(*in[0], lines);
         refuseMeshes(*shape, "curveSample");
         if (hasCurves(*shape)) {
             flat = flattenCurves(*shape, getFloat("tolerance"));
@@ -391,8 +391,8 @@ public:
         const float width = getFloat("width"), widthEnd = getFloat("widthEnd");
         const float taper = std::clamp(getFloat("taper"), 0.0f, 0.5f);
 
-        Geometry flat;
-        const Geometry* shape = in[0].get();
+        Geometry flat, lines;
+        const Geometry* shape = &withoutPaintMeshes(*in[0], lines);
         refuseMeshes(*shape, "ribbon");
         if (hasCurves(*shape)) {
             flat = flattenCurves(*shape, getFloat("tolerance"));

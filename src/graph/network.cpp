@@ -1764,7 +1764,7 @@ Network::CookTask Network::buildTask(NodeId id) {
         const Slot& s = slot(id);
         for (size_t i = 0; i < s.inputs.size(); ++i) {
             if (s.inputs[i] == invalidNodeId) {
-                if (n.hasVariableInputs()) continue;
+                if (n.hasVariableInputs() || n.inputOptional(static_cast<int>(i))) continue;
                 throw std::runtime_error(n.name() + ": input " + std::to_string(i) + " is not connected");
             }
             task.inputs.push_back(s.inputs[i]);

@@ -68,6 +68,18 @@ void refuseMeshes(const Geometry& in, const char* name) {
     if (hasMeshes(in)) throw std::runtime_error(std::string(name) + ": does not take meshes (triangles or patches), only lines and curves");
 }
 
+const Geometry& withoutPaintMeshes(const Geometry& in, Geometry& lines) {
+    const AttribArray* marks = in.hasVertices() ? in.findAttrib(AttribClass::primitive, paintMeshAttrib) : nullptr;
+    if (!marks || marks->type() != AttribType::string) return in;
+    std::vector<uint32_t> rest;
+    for (uint32_t p = 0; p < in.primitiveCount(); ++p) {
+        if (marks->ints()[p] == 0) rest.push_back(p);
+    }
+    if (rest.size() == in.primitiveCount()) return in;
+    lines = extractPrimitives(in, rest);
+    return lines;
+}
+
 Geometry withOwnPoints(const Geometry& in, const char* name) {
     refuseMeshes(in, name);
     if (!in.hasVertices()) return in;
@@ -187,7 +199,9 @@ bool hasPlainCurves(const Geometry& in) {
 
 Geometry flattenCurves(const Geometry& in, float tolerance) { return hasCurves(in) ? flatten(in, tolerance, true) : in; }
 
-Geometry resamplePolylines(const Geometry& in, size_t count, float spacing) {
+Geometry resamplePolylines(const Geometry& source, size_t count, float spacing) {
+    Geometry lines;
+    const Geometry& in = withoutPaintMeshes(source, lines);
     refuseMeshes(in, "resample");
     if (hasCurves(in)) return resamplePolylines(flattenCurves(in), count, spacing);
     const float* x = in.x();
@@ -263,7 +277,9 @@ Geometry subdivideOnce(const Geometry& in) {
 
 }  // namespace
 
-Geometry subdividePolylines(const Geometry& in, int iterations) {
+Geometry subdividePolylines(const Geometry& source, int iterations) {
+    Geometry lines;
+    const Geometry& in = withoutPaintMeshes(source, lines);
     refuseMeshes(in, "subdivide");
     if (hasCurves(in)) return subdividePolylines(flattenCurves(in), iterations);
     if (iterations <= 0) return in;

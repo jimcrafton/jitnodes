@@ -142,8 +142,8 @@ public:
         const float spread = getFloat("spread");
         const uint32_t seed = seedOf(getFloat("seed"));
 
-        Geometry flatCopy;
-        const Geometry* shape = in[0].get();
+        Geometry flatCopy, lines;
+        const Geometry* shape = &withoutPaintMeshes(*in[0], lines);
         refuseMeshes(*shape, "scatter");
         if (hasCurves(*shape)) {
             flatCopy = flattenCurves(*shape, getFloat("tolerance"));
